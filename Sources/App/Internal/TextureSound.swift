@@ -2,36 +2,95 @@ import AVFoundation
 import Foundation
 
 // ─────────────────────────────────────────────
+// MARK: - SoundProfile
+// ─────────────────────────────────────────────
+
+/// The material-sound voice. Every profile is driven by the same relief
+/// sample as the haptics — only the synthesis recipe changes.
+enum SoundProfile: String, CaseIterable {
+    case tactile
+    case tonal
+    case rounded
+    case melodic
+
+    var displayName: String {
+        switch self {
+        case .tactile:  return "Tactile"
+        case .tonal:    return "Tonal"
+        case .rounded:  return "Rounded"
+        case .melodic:  return "Melodic"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .tactile:  return "Filtered noise shaped by the surface."
+        case .tonal:    return "A resonant tone per material."
+        case .rounded:  return "Softened attack, mellow body."
+        case .melodic:  return "Pentatonic notes shaped by surface relief."
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
 // MARK: - TextureSound
 // ─────────────────────────────────────────────
 
-/// Procedural "voice" for each surface material — the sound half of Surface
-/// Feel, Snick-style. Every material owns one short synthesized tick buffer
-/// (rendered once on the main thread); each haptic tick schedules it on a
-/// small round-robin pool of player nodes, so fast movement layers into a
-/// continuous rasp instead of machine-gunning a single node.
+/// Procedural material sound — the audio half of Surface Feel. One
+/// `AVAudioEngine` with a single source-node pool renders every material
+/// voice; the engine stops at idle so the feature costs ~0% CPU when the
+/// finger is still.
+///
+/// Voices are pre-rendered once per material (main thread). Each haptic tick
+/// schedules the current profile's voice on a bounded 3-voice mix with
+/// oldest-steal, so fast movement layers into a continuous rasp instead of
+/// machine-gunning. The melodic profile plays pentatonic grains whose pitch
+/// is quantized from the same relief height the haptics sampled.
 ///
 /// Threading: `play` runs on the multitouch thread — one short lock around
 /// the node pool, then the thread-safe `AVAudioPlayerNode.scheduleBuffer`.
-/// Engine start/stop and voice rendering stay on the main thread.
+/// Engine start/stop, voice rendering, and the tone EQ stay on main.
 final class TextureSound {
     static let shared = TextureSound()
 
+    /// One material's full voice set, rendered once.
+    private struct VoiceSet {
+        var tactile: AVAudioPCMBuffer
+        var tonal: AVAudioPCMBuffer
+        var rounded: AVAudioPCMBuffer
+        var melodic: [AVAudioPCMBuffer]  // 10 pentatonic grains, low → high
+        var tickLen: Double              // longest one-shot, for steal accounting
+        var grainLen: Double
+    }
+
     private let lock = NSLock()
     private var engine: AVAudioEngine?
+    private var toneEQ: AVAudioUnitEQ?
     private var nodes: [AVAudioPlayerNode] = []
     private var cursor = 0
-    private var voices: [String: AVAudioPCMBuffer] = [:]
+    private var voiceStart: [Double] = []   // per node, last schedule time
+    private var lastTick: Double = -1e9
+    private var idleTimer: Timer?
+    private var voices: [String: VoiceSet] = [:]
 
     private var enabled = false
     private var volume: Double = 0.8
     private var materialKey = "felt"
+    private var profile: SoundProfile = .tactile
+    private var tone: Double = 0.3
     private var lastPlay: CFAbsoluteTime = 0
 
     /// Shortest gap between scheduled ticks, shared across contacts.
     private static let minInterval: TimeInterval = 0.018
+    /// Bounded mix: at most this many material voices overlap; the oldest is
+    /// stolen past the cap.
+    private static let maxVoices = 3
     private static let poolSize = 6
     private static let sampleRate = 44100.0
+    /// Seconds of silence before the engine stops itself.
+    private static let idleStopAfter = 2.0
+    /// Pentatonic scale, two octaves: C D E G A × 2.
+    private static let pentatonicSemis = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21]
 
     private init() {}
 
@@ -39,18 +98,22 @@ final class TextureSound {
 
     /// Pushes the sound state. Called from
     /// `SurfaceFeelEngine.settingsDidChange`.
-    func updateSettings(enabled: Bool, volume: Double, materialKey: String) {
+    func updateSettings(enabled: Bool, volume: Double, materialKey: String,
+                        profile: SoundProfile, tone: Double) {
         if Thread.isMainThread {
-            applySettings(enabled: enabled, volume: volume, materialKey: materialKey)
+            applySettings(enabled: enabled, volume: volume, materialKey: materialKey,
+                          profile: profile, tone: tone)
         } else {
             DispatchQueue.main.async { [weak self] in
                 self?.applySettings(enabled: enabled, volume: volume,
-                                    materialKey: materialKey)
+                                    materialKey: materialKey,
+                                    profile: profile, tone: tone)
             }
         }
     }
 
-    private func applySettings(enabled: Bool, volume: Double, materialKey: String) {
+    private func applySettings(enabled: Bool, volume: Double, materialKey: String,
+                               profile: SoundProfile, tone: Double) {
         var shouldStart = false
         var shouldStop = false
         lock.lock()
@@ -59,38 +122,118 @@ final class TextureSound {
         self.enabled = enabled
         self.volume = volume
         self.materialKey = materialKey.lowercased()
+        self.profile = profile
+        self.tone = tone
         lock.unlock()
 
+        ensureEngine()
+        applyTone()
         if shouldStart {
-            ensureEngine()
-            try? engine?.start()
+            startEngineIfNeeded()
         } else if shouldStop {
-            engine?.stop()
+            lock.lock()
+            let eng = engine
+            lock.unlock()
+            eng?.stop()
+        }
+    }
+
+    /// Tone slider → master lowpass cutoff, 800 Hz … 8 kHz. Main thread only.
+    private func applyTone() {
+        guard let band = toneEQ?.bands.first else { return }
+        band.frequency = Float(800 + tone * 7200)
+    }
+
+    private func startEngineIfNeeded() {
+        lock.lock()
+        guard let eng = engine else { lock.unlock(); return }
+        let currentNodes = nodes
+        lock.unlock()
+
+        if !eng.isRunning {
+            do {
+                try eng.start()
+            } catch {
+                AppLogger.debug("[TextureSound] Failed to start engine: \(error)")
+                return
+            }
+        }
+        for node in currentNodes {
+            if eng.isRunning && !node.isPlaying { node.play() }
         }
     }
 
     // MARK: - Tick playback (multitouch thread)
 
-    /// Schedules the current material's voice once. No-op unless enabled.
-    func play(strength: HapticStrength) {
+    /// Schedules the current material's voice once. `h` is the relief height
+    /// (0...1) the haptics just sampled — the melodic profile quantizes it to
+    /// a pentatonic pitch. No-op unless enabled.
+    func play(strength: HapticStrength, h: Double) {
         lock.lock()
-        guard enabled,
-              let running = engine, running.isRunning,
-              let voice = voices[materialKey] else {
+        guard enabled, let running = engine, !nodes.isEmpty else {
+            lock.unlock(); return
+        }
+        guard running.isRunning else {
+            // Engine idled out — restart on main; this tick is skipped.
+            // Refresh lastTick here so the idle watchdog doesn't stop the
+            // engine again before the next tick lands.
+            lastTick = CFAbsoluteTimeGetCurrent()
             lock.unlock()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isEnabled else { return }
+                self.startEngineIfNeeded()
+            }
             return
         }
+        guard let set = voices[materialKey] else { lock.unlock(); return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastPlay >= Self.minInterval else { lock.unlock(); return }
         lastPlay = now
-        let node = nodes[cursor]
-        cursor = (cursor + 1) % nodes.count
-        let gain = Float(volume * strengthGain(strength))
+        lastTick = now
+
+        var buffer: AVAudioPCMBuffer
+        var voiceLen: Double
+        var profileGain: Double
+        switch profile {
+        case .tactile:  buffer = set.tactile; voiceLen = set.tickLen; profileGain = 1.0
+        case .tonal:    buffer = set.tonal; voiceLen = set.tickLen; profileGain = 0.9
+        case .rounded:  buffer = set.rounded; voiceLen = set.tickLen; profileGain = 0.9
+        case .melodic:
+            let idx = min(max(Int((h * 9).rounded()), 0), 9)
+            buffer = set.melodic[idx]; voiceLen = set.grainLen; profileGain = 0.8
+        }
+
+        // Bounded mix with oldest-steal.
+        var active = 0
+        var oldestIdx = 0
+        var oldestStart = Double.infinity
+        for i in 0..<nodes.count {
+            let s = voiceStart[i]
+            if now - s < voiceLen { active += 1 }
+            if s < oldestStart { oldestStart = s; oldestIdx = i }
+        }
+        let idx: Int
+        if active < Self.maxVoices {
+            idx = cursor
+            cursor = (cursor + 1) % nodes.count
+        } else {
+            idx = oldestIdx
+        }
+        voiceStart[idx] = now
+        let node = nodes[idx]
+        let gain = Float(volume * profileGain * strengthGain(strength))
         lock.unlock()
 
         node.volume = gain
-        if !node.isPlaying { node.play() }
-        node.scheduleBuffer(voice, at: nil, options: .interrupts)
+        if running.isRunning {
+            if !node.isPlaying { node.play() }
+            node.scheduleBuffer(buffer, at: nil, options: .interrupts)
+        }
+    }
+
+    private var isEnabled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return enabled
     }
 
     /// One-shot voice preview for the preferences UI (main thread). Audible
@@ -99,16 +242,28 @@ final class TextureSound {
         let playBlock = { [weak self] in
             guard let self else { return }
             self.ensureEngine()
-            if self.engine?.isRunning == false { try? self.engine?.start() }
+            self.startEngineIfNeeded()
             self.lock.lock()
-            let voice = self.voices[materialKey.lowercased()]
+            guard let engine = self.engine, engine.isRunning else {
+                self.lock.unlock()
+                return
+            }
+            let set = self.voices[materialKey.lowercased()]
             let node = self.nodes.first
             let gain = Float(self.volume)
+            let prof = self.profile
             self.lock.unlock()
-            guard let voice, let node else { return }
+            guard let set, let node else { return }
+            let buffer: AVAudioPCMBuffer
+            switch prof {
+            case .tactile:  buffer = set.tactile
+            case .tonal:    buffer = set.tonal
+            case .rounded:  buffer = set.rounded
+            case .melodic:  buffer = set.melodic[5]
+            }
             node.volume = gain
             if !node.isPlaying { node.play() }
-            node.scheduleBuffer(voice, at: nil, options: .interrupts)
+            node.scheduleBuffer(buffer, at: nil, options: .interrupts)
         }
         if Thread.isMainThread { playBlock() }
         else { DispatchQueue.main.async(execute: playBlock) }
@@ -126,15 +281,43 @@ final class TextureSound {
         let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate,
                                    channels: 1)!
         for preset in Material.presets {
-            voices[preset.name] = renderVoice(for: preset.name)
+            voices[preset.name] = renderVoiceSet(for: preset.name)
         }
+        let subMixer = AVAudioMixerNode()
+        let eq = AVAudioUnitEQ(numberOfBands: 1)
+        if let band = eq.bands.first {
+            band.filterType = .lowPass
+            band.frequency = Float(800 + tone * 7200)
+            band.bypass = false
+        }
+        eng.attach(subMixer)
+        eng.attach(eq)
+        eng.connect(subMixer, to: eq, format: format)
+        eng.connect(eq, to: eng.mainMixerNode, format: format)
+        toneEQ = eq
         for _ in 0..<Self.poolSize {
             let node = AVAudioPlayerNode()
             eng.attach(node)
-            eng.connect(node, to: eng.mainMixerNode, format: format)
+            eng.connect(node, to: subMixer, format: format)
             nodes.append(node)
+            voiceStart.append(-1e9)
         }
         engine = eng
+
+        // Idle watchdog: stop the engine after silence so the feature
+        // costs nothing when the finger is still.
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
+            [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            // Any 2 s of silence stops the engine — whether the sound is
+            // enabled (finger still) or this was just a UI preview.
+            let shouldIdle = (self.engine?.isRunning ?? false)
+                && (CFAbsoluteTimeGetCurrent() - self.lastTick > Self.idleStopAfter)
+            self.lock.unlock()
+            if shouldIdle { self.engine?.stop() }
+        }
     }
 
     private func strengthGain(_ s: HapticStrength) -> Double {
@@ -145,109 +328,120 @@ final class TextureSound {
         }
     }
 
-    // MARK: - Voice synthesis
+    // MARK: - Voice synthesis (main thread, once per material)
 
-    /// One recipe per material: a decaying sine "body" plus filtered-noise
-    /// "grit". Hand-tuned by spec; adjust freely.
-    private struct VoiceRecipe {
-        var duration: Double
-        var toneFreq: Double     // Hz, 0 = no tone
-        var toneDecay: Double    // seconds (exponential tau)
-        var toneGain: Double
-        var noiseCutoff: Double  // Hz, one-pole lowpass on white noise
-        var noiseHighpass: Double // Hz, 0 = off (subtractive)
-        var noiseGain: Double
-        var secondBumpAt: Double // seconds, 0 = off
-        var secondBumpGain: Double
+    /// Per-material character for the four profiles.
+    private struct VoiceCharacter {
+        var noiseCenter: Double  // tactile bandpass center, Hz
+        var toneRoot: Double     // tonal root, Hz
+        var melodicBase: Double   // pentatonic base, Hz
     }
 
-    private static func recipe(for key: String) -> VoiceRecipe {
+    private static func character(for key: String) -> VoiceCharacter {
         switch key {
-        case "glass":
-            // Soft high ping, almost no grit.
-            return VoiceRecipe(duration: 0.09, toneFreq: 2400, toneDecay: 0.012,
-                               toneGain: 0.30, noiseCutoff: 6000, noiseHighpass: 3000,
-                               noiseGain: 0.05, secondBumpAt: 0, secondBumpGain: 0)
-        case "felt":
-            // Muted low thud.
-            return VoiceRecipe(duration: 0.11, toneFreq: 0, toneDecay: 0.02,
-                               toneGain: 0, noiseCutoff: 320, noiseHighpass: 0,
-                               noiseGain: 0.55, secondBumpAt: 0, secondBumpGain: 0)
-        case "paper":
-            // Dry mid scratch.
-            return VoiceRecipe(duration: 0.08, toneFreq: 0, toneDecay: 0.02,
-                               toneGain: 0, noiseCutoff: 2200, noiseHighpass: 700,
-                               noiseGain: 0.50, secondBumpAt: 0, secondBumpGain: 0)
-        case "wood":
-            // Woody knock: low body + click transient.
-            return VoiceRecipe(duration: 0.10, toneFreq: 175, toneDecay: 0.035,
-                               toneGain: 0.60, noiseCutoff: 5000, noiseHighpass: 1500,
-                               noiseGain: 0.22, secondBumpAt: 0, secondBumpGain: 0)
-        case "sand":
-            // Gritty hiss.
-            return VoiceRecipe(duration: 0.07, toneFreq: 0, toneDecay: 0.02,
-                               toneGain: 0, noiseCutoff: 9000, noiseHighpass: 4000,
-                               noiseGain: 0.42, secondBumpAt: 0, secondBumpGain: 0)
-        default: // "boucle"
-            // Soft lumpy thump with a smaller echo bump.
-            return VoiceRecipe(duration: 0.13, toneFreq: 420, toneDecay: 0.05,
-                               toneGain: 0.38, noiseCutoff: 900, noiseHighpass: 0,
-                               noiseGain: 0.30, secondBumpAt: 0.045,
-                               secondBumpGain: 0.22)
+        case "glass":  return VoiceCharacter(noiseCenter: 4200, toneRoot: 2400, melodicBase: 523)
+        case "felt":   return VoiceCharacter(noiseCenter: 480,  toneRoot: 170,  melodicBase: 262)
+        case "paper":  return VoiceCharacter(noiseCenter: 1900, toneRoot: 520,  melodicBase: 330)
+        case "wood":   return VoiceCharacter(noiseCenter: 850,  toneRoot: 175,  melodicBase: 294)
+        case "sand":   return VoiceCharacter(noiseCenter: 6200, toneRoot: 300,  melodicBase: 392)
+        default:       return VoiceCharacter(noiseCenter: 700,  toneRoot: 420,  melodicBase: 330) // boucle
         }
     }
 
-    /// Renders one voice into a mono float buffer. Main thread only.
-    private func renderVoice(for key: String) -> AVAudioPCMBuffer {
-        let r = Self.recipe(for: key)
+    private func renderVoiceSet(for key: String) -> VoiceSet {
+        let c = Self.character(for: key)
+        let tactile = renderNoiseTick(center: c.noiseCenter, q: 1.4,
+                                      duration: 0.09, gain: 0.9, attackMs: 2)
+        let tonal = renderToneTick(freq: c.toneRoot, secondPartial: 0.35,
+                                   duration: 0.16, decay: 0.05, gain: 0.8, attackMs: 2)
+        let rounded = renderNoiseTick(center: min(c.noiseCenter, 1200), q: 1.0,
+                                      duration: 0.12, gain: 0.85, attackMs: 8)
+        let melodic = Self.pentatonicSemis.map { semi -> AVAudioPCMBuffer in
+            let f = c.melodicBase * pow(2.0, Double(semi) / 12.0)
+            return renderToneTick(freq: f, secondPartial: 0.25,
+                                  duration: 0.28, decay: 0.09, gain: 0.75, attackMs: 3,
+                                  detuneCents: Double(semi % 3) * 6 - 6)
+        }
+        return VoiceSet(tactile: tactile, tonal: tonal, rounded: rounded,
+                        melodic: melodic, tickLen: 0.16, grainLen: 0.28)
+    }
+
+    /// Bandpassed-noise tick: white noise through a lowpass-minus-lowpass
+    /// band, exponential decay, raised-cosine attack so buffers never click.
+    private func renderNoiseTick(center: Double, q: Double, duration: Double,
+                                 gain: Double, attackMs: Double) -> AVAudioPCMBuffer {
         let sr = Self.sampleRate
-        let count = Int(r.duration * sr)
-        let format = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format,
-                                      frameCapacity: AVAudioFrameCount(count))!
+        let count = Int(duration * sr)
+        let buffer = makeBuffer(frames: count)
         let ptr = buffer.floatChannelData![0]
 
-        var lp: Float = 0    // lowpass state, noise path
-        var lpHP: Float = 0  // second lowpass, for the subtractive highpass
-        let aLP = Float(1 - exp(-2 * Double.pi * r.noiseCutoff / sr))
-        let aHP: Float = r.noiseHighpass > 0
-            ? Float(1 - exp(-2 * Double.pi * r.noiseHighpass / sr)) : 0
+        let bw = center / q
+        let fHi = min(center + bw / 2, sr * 0.45)
+        let fLo = max(center - bw / 2, 20)
+        let aHi = Float(1 - exp(-2 * Double.pi * fHi / sr))
+        let aLo = Float(1 - exp(-2 * Double.pi * fLo / sr))
+        var lpHi: Float = 0, lpLo: Float = 0
+        var lcg = UInt64(0x12345678)
 
         var peak: Float = 0
         for i in 0..<count {
             let t = Double(i) / sr
-            var s = 0.0
-
-            if r.toneFreq > 0 {
-                s += sin(2 * Double.pi * r.toneFreq * t)
-                    * exp(-t / r.toneDecay) * r.toneGain
-            }
-            if r.secondBumpAt > 0, t >= r.secondBumpAt {
-                let tb = t - r.secondBumpAt
-                s += sin(2 * Double.pi * r.toneFreq * tb)
-                    * exp(-tb / (r.toneDecay * 0.7)) * r.secondBumpGain
-            }
-            let white = Float.random(in: -1...1)
-            lp += aLP * (white - lp)
-            var grit = lp
-            if r.noiseHighpass > 0 {
-                lpHP += aHP * (white - lpHP)
-                grit = lp - lpHP
-            }
-            let noiseEnv = exp(-t / (r.duration * 0.45))
-            s += Double(grit) * noiseEnv * r.noiseGain
-
-            // 2 ms raised-cosine attack, so buffers never click.
-            let attack = min(t / 0.002, 1.0)
-            let sample = Float(s * (0.5 - 0.5 * cos(Double.pi * attack)))
+            // Deterministic white noise (LCG) — stable previews.
+            lcg = lcg &* 6364136223846793005 &+ 1442695040888963407
+            let w32 = UInt32(truncatingIfNeeded: lcg >> 32)
+            let white = Float(w32) / Float(UInt32.max) * 2 - 1
+            lpHi += aHi * (white - lpHi)
+            lpLo += aLo * (white - lpLo)
+            let band = lpHi - lpLo
+            let env = exp(-t / (duration * 0.4))
+            let attack = min(t / (attackMs / 1000), 1.0)
+            let shape = 0.5 - 0.5 * cos(Double.pi * attack)
+            let sample = Float(Double(band) * env * gain * shape)
             ptr[i] = sample
             peak = max(peak, abs(sample))
         }
-        if peak > 0.001 {
-            let g = 0.85 / peak
-            for i in 0..<count { ptr[i] *= g }
-        }
+        normalize(ptr: ptr, count: count, peak: peak)
         buffer.frameLength = AVAudioFrameCount(count)
         return buffer
+    }
+
+    /// Decaying sine (+ second partial) tick with a raised-cosine attack.
+    private func renderToneTick(freq: Double, secondPartial: Double,
+                                duration: Double, decay: Double, gain: Double,
+                                attackMs: Double, detuneCents: Double = 0) -> AVAudioPCMBuffer {
+        let sr = Self.sampleRate
+        let count = Int(duration * sr)
+        let buffer = makeBuffer(frames: count)
+        let ptr = buffer.floatChannelData![0]
+
+        let f = freq * pow(2.0, detuneCents / 1200.0)
+        var peak: Float = 0
+        for i in 0..<count {
+            let t = Double(i) / sr
+            let env = exp(-t / decay)
+            let attack = min(t / (attackMs / 1000), 1.0)
+            let shape = 0.5 - 0.5 * cos(Double.pi * attack)
+            var s = sin(2 * Double.pi * f * t)
+            s += secondPartial * sin(2 * Double.pi * f * 2 * t) * exp(-t / (decay * 0.5))
+            let sample = Float(s * env * gain * shape)
+            ptr[i] = sample
+            peak = max(peak, abs(sample))
+        }
+        normalize(ptr: ptr, count: count, peak: peak)
+        buffer.frameLength = AVAudioFrameCount(count)
+        return buffer
+    }
+
+    private func makeBuffer(frames: Int) -> AVAudioPCMBuffer {
+        let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate,
+                                   channels: 1)!
+        return AVAudioPCMBuffer(pcmFormat: format,
+                                frameCapacity: AVAudioFrameCount(frames))!
+    }
+
+    private func normalize(ptr: UnsafeMutablePointer<Float>, count: Int, peak: Float) {
+        guard peak > 0.001 else { return }
+        let g = 0.85 / peak
+        for i in 0..<count { ptr[i] *= g }
     }
 }

@@ -149,6 +149,13 @@ struct GlideConfig {
         var pressSizeScaling: Bool = true
         var soundEnabled: Bool = false
         var soundVolume: Double = 0.8
+        var roughness: Double = 1.0
+        var patternSpacing: Double = 1.0
+        var minForce: Double = 0.10
+        var maxForce: Double = 19.0
+        var softResponse: Double = 0.35
+        var audioProfile: String = "tactile"
+        var tone: Double = 0.3
         /// preset name → field overrides
         var materials: [String: [String: Double]] = [:]
     }
@@ -193,6 +200,13 @@ extension GlideConfig {
         cfg.surfaceFeel.pressSizeScaling = sf.pressSizeScaling
         cfg.surfaceFeel.soundEnabled = sf.soundEnabled
         cfg.surfaceFeel.soundVolume = sf.soundVolume
+        cfg.surfaceFeel.roughness = sf.roughness
+        cfg.surfaceFeel.patternSpacing = sf.patternSpacing
+        cfg.surfaceFeel.minForce = sf.minForce
+        cfg.surfaceFeel.maxForce = sf.maxForce
+        cfg.surfaceFeel.softResponse = sf.softResponse
+        cfg.surfaceFeel.audioProfile = sf.audioProfile
+        cfg.surfaceFeel.tone = sf.tone
         cfg.surfaceFeel.materials = Dictionary(uniqueKeysWithValues:
             sf.materialOverrides.map { name, m in
                 (name, ["tooth_mm": m.toothMM,
@@ -375,6 +389,13 @@ extension GlideConfig {
         s.pressSizeScaling = surfaceFeel.pressSizeScaling
         s.soundEnabled     = surfaceFeel.soundEnabled
         s.soundVolume      = surfaceFeel.soundVolume
+        s.roughness        = surfaceFeel.roughness
+        s.patternSpacing   = surfaceFeel.patternSpacing
+        s.minForce         = surfaceFeel.minForce
+        s.maxForce         = surfaceFeel.maxForce
+        s.softResponse     = surfaceFeel.softResponse
+        s.audioProfile     = surfaceFeel.audioProfile
+        s.tone             = surfaceFeel.tone
         var overrides: [String: Material] = [:]
         for (name, fields) in surfaceFeel.materials {
             let key = name.lowercased()
@@ -558,6 +579,16 @@ enum GlideConfigSerializer {
             "    press_size_scaling: \(config.surfaceFeel.pressSizeScaling ? "true" : "false")",
             "    sound_enabled: \(config.surfaceFeel.soundEnabled ? "true" : "false")",
             "    sound_volume: \(String(format: "%.2f", config.surfaceFeel.soundVolume))",
+            "    # Roughness scales the relief amplitude; pattern_spacing divides the grain.",
+            "    roughness: \(String(format: "%.2f", config.surfaceFeel.roughness))",
+            "    pattern_spacing: \(String(format: "%.2f", config.surfaceFeel.patternSpacing))",
+            "    # Force floor/ceiling in app units; relief below min_force stays silent.",
+            "    min_force: \(String(format: "%.2f", config.surfaceFeel.minForce))",
+            "    max_force: \(String(format: "%.2f", config.surfaceFeel.maxForce))",
+            "    # 0 = crisp, 1 = soft: lengthens the material-specific transient.",
+            "    soft_response: \(String(format: "%.2f", config.surfaceFeel.softResponse))",
+            "    audio_profile: \(config.surfaceFeel.audioProfile)",
+            "    tone: \(String(format: "%.2f", config.surfaceFeel.tone))",
             "    # Per-material tuning overrides.",
             "    materials:",
         ]
@@ -887,6 +918,13 @@ enum GlideConfigParser {
             case "press_size_scaling": sf.pressSizeScaling = boolVal(val)   ?? sf.pressSizeScaling; i += 1
             case "sound_enabled":      sf.soundEnabled     = boolVal(val)   ?? sf.soundEnabled;     i += 1
             case "sound_volume":       sf.soundVolume      = doubleVal(val) ?? sf.soundVolume;      i += 1
+            case "roughness":          sf.roughness        = doubleVal(val) ?? sf.roughness;        i += 1
+            case "pattern_spacing":    sf.patternSpacing   = doubleVal(val) ?? sf.patternSpacing;   i += 1
+            case "min_force":          sf.minForce         = doubleVal(val) ?? sf.minForce;         i += 1
+            case "max_force":          sf.maxForce         = doubleVal(val) ?? sf.maxForce;         i += 1
+            case "soft_response":      sf.softResponse     = doubleVal(val) ?? sf.softResponse;     i += 1
+            case "audio_profile":      sf.audioProfile     = stringVal(val) ?? sf.audioProfile;     i += 1
+            case "tone":               sf.tone             = doubleVal(val) ?? sf.tone;             i += 1
             case "materials":
                 i += 1
                 parseSurfaceFeelMaterials(lines, from: &i, parentIndent: ind, into: &sf.materials)

@@ -1259,8 +1259,8 @@ final class Settings {
 
             // Screenshots are silent: the shutter is the feedback, and a haptic
             // on top of it reads as a second, phantom capture.
-            forceClick(3, .topLeft,  .screenshotFullClipboard, haptic: .none),
-            forceClick(3, .topRight, .screenshotAreaClipboard, haptic: .none),
+            forceClick(3, .topLeft,  .screenshotFullClipboard, haptic: HapticPattern.none),
+            forceClick(3, .topRight, .screenshotAreaClipboard, haptic: HapticPattern.none),
 
             // ── 4 fingers — the window layer ──
             // A ladder, one rung per swipe: up grows the window (normal →

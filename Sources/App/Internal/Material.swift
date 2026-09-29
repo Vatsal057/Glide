@@ -117,6 +117,22 @@ struct SurfaceFeelSettings: Equatable {
     var soundEnabled: Bool = false
     /// 0...1 master volume for the texture sound.
     var soundVolume: Double = 0.8
+    /// 0...1 — scales relief amplitude (roughness of the surface).
+    var roughness: Double = 1.0
+    /// 0.5...2 — divides the tooth spacing (pattern density).
+    var patternSpacing: Double = 1.0
+    /// App force units — relief below this stays silent.
+    var minForce: Double = 0.10
+    /// App force units — full-scale reference for strength.
+    var maxForce: Double = 19.0
+    /// 0 (crisp) ... 1 (soft) — temporal smoothing of the relief signal.
+    /// Crisp changes faster; soft lengthens the material-specific transient.
+    /// The minimum movement distance is unchanged.
+    var softResponse: Double = 0.35
+    /// SoundProfile raw value ("tactile", "tonal", "rounded", "melodic").
+    var audioProfile: String = "tactile"
+    /// 0...1 — master lowpass tone for the material sound.
+    var tone: Double = 0.3
 
     /// The material that plays for unclaimed contacts.
     func resolvedGlobalMaterial() -> Material {
@@ -125,11 +141,25 @@ struct SurfaceFeelSettings: Equatable {
         return materialOverrides[key] ?? base
     }
 
+    /// The validated sound profile.
+    var resolvedAudioProfile: SoundProfile {
+        SoundProfile(rawValue: audioProfile.lowercased()) ?? .tactile
+    }
+
     static func normalized(_ s: SurfaceFeelSettings) -> SurfaceFeelSettings {
         var n = s
         n.intensity = min(max(n.intensity, 0), 1)
         if Material.preset(named: n.material) == nil { n.material = "felt" }
         n.soundVolume = min(max(n.soundVolume, 0), 1)
+        n.roughness = min(max(n.roughness, 0), 1)
+        n.patternSpacing = min(max(n.patternSpacing, 0.5), 2)
+        n.minForce = min(max(n.minForce, 0.10), 19)
+        n.maxForce = min(max(n.maxForce, 0.10), 19)
+        if n.maxForce < n.minForce { n.maxForce = n.minForce }
+        n.softResponse = min(max(n.softResponse, 0), 1)
+        n.audioProfile = n.audioProfile.lowercased()
+        if SoundProfile(rawValue: n.audioProfile) == nil { n.audioProfile = "tactile" }
+        n.tone = min(max(n.tone, 0), 1)
         n.materialOverrides = Dictionary(
             uniqueKeysWithValues:
                 n.materialOverrides.compactMap { key, material in
