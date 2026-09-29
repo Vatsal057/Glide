@@ -147,8 +147,8 @@ struct GlideConfig {
         var material: String = "felt"
         var intensity: Double = 0.8
         var pressSizeScaling: Bool = true
-        /// gesture key → preset name | "global" | "off"
-        var gestures: [String: String] = [:]
+        var soundEnabled: Bool = false
+        var soundVolume: Double = 0.8
         /// preset name → field overrides
         var materials: [String: [String: Double]] = [:]
     }
@@ -191,7 +191,8 @@ extension GlideConfig {
         cfg.surfaceFeel.material = sf.material
         cfg.surfaceFeel.intensity = sf.intensity
         cfg.surfaceFeel.pressSizeScaling = sf.pressSizeScaling
-        cfg.surfaceFeel.gestures = sf.gestureMaterials
+        cfg.surfaceFeel.soundEnabled = sf.soundEnabled
+        cfg.surfaceFeel.soundVolume = sf.soundVolume
         cfg.surfaceFeel.materials = Dictionary(uniqueKeysWithValues:
             sf.materialOverrides.map { name, m in
                 (name, ["tooth_mm": m.toothMM,
@@ -372,7 +373,8 @@ extension GlideConfig {
         s.material         = surfaceFeel.material
         s.intensity        = surfaceFeel.intensity
         s.pressSizeScaling = surfaceFeel.pressSizeScaling
-        s.gestureMaterials = surfaceFeel.gestures
+        s.soundEnabled     = surfaceFeel.soundEnabled
+        s.soundVolume      = surfaceFeel.soundVolume
         var overrides: [String: Material] = [:]
         for (name, fields) in surfaceFeel.materials {
             let key = name.lowercased()
@@ -554,12 +556,11 @@ enum GlideConfigSerializer {
             "    material: \(config.surfaceFeel.material)",
             "    intensity: \(String(format: "%.2f", config.surfaceFeel.intensity))",
             "    press_size_scaling: \(config.surfaceFeel.pressSizeScaling ? "true" : "false")",
-            "    # Per-gesture overrides: preset name, \"global\", or \"off\".",
-            "    gestures:",
+            "    sound_enabled: \(config.surfaceFeel.soundEnabled ? "true" : "false")",
+            "    sound_volume: \(String(format: "%.2f", config.surfaceFeel.soundVolume))",
+            "    # Per-material tuning overrides.",
+            "    materials:",
         ]
-        lines += config.surfaceFeel.gestures.sorted { $0.key < $1.key }
-            .map { "      \($0.key): \($0.value)" }
-        lines += ["    # Per-material tuning overrides.", "    materials:"]
         lines += config.surfaceFeel.materials.sorted { $0.key < $1.key }.map { name, fields in
             let inner = fields.sorted { $0.key < $1.key }
                 .map { "\($0.key): \(String(format: "%.3f", $0.value))" }
@@ -877,33 +878,20 @@ enum GlideConfigParser {
             if trimmed.isEmpty || trimmed.hasPrefix("#") { i += 1; continue }
             let (ind, key, val) = tokenize(line)
             if ind <= parentIndent { return }
-            // Note: the gestures/materials sub-parsers leave `i` on the first
-            // unconsumed line, so those cases must not advance it again.
+            // Note: the materials sub-parser leaves `i` on the first
+            // unconsumed line, so that case must not advance it again.
             switch key {
             case "enabled":            sf.enabled          = boolVal(val)   ?? sf.enabled;          i += 1
             case "material":           sf.material         = stringVal(val) ?? sf.material;         i += 1
             case "intensity":          sf.intensity        = doubleVal(val) ?? sf.intensity;       i += 1
             case "press_size_scaling": sf.pressSizeScaling = boolVal(val)   ?? sf.pressSizeScaling; i += 1
-            case "gestures":
-                i += 1
-                parseSurfaceFeelGestures(lines, from: &i, parentIndent: ind, into: &sf.gestures)
+            case "sound_enabled":      sf.soundEnabled     = boolVal(val)   ?? sf.soundEnabled;     i += 1
+            case "sound_volume":       sf.soundVolume      = doubleVal(val) ?? sf.soundVolume;      i += 1
             case "materials":
                 i += 1
                 parseSurfaceFeelMaterials(lines, from: &i, parentIndent: ind, into: &sf.materials)
             default: i += 1
             }
-        }
-    }
-
-    private static func parseSurfaceFeelGestures(_ lines: [String], from i: inout Int, parentIndent: Int, into gestures: inout [String: String]) {
-        while i < lines.count {
-            let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") { i += 1; continue }
-            let (ind, key, val) = tokenize(line)
-            if ind <= parentIndent { return }
-            if let k = key, let v = stringVal(val) { gestures[k] = v }
-            i += 1
         }
     }
 

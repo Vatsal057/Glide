@@ -1014,21 +1014,13 @@ final class Settings {
         }
     }
 
-    /// Resolves which material plays for a gesture key, or nil for off.
-    /// Absent key → the global material. The P0 engine uses the global
-    /// material for unclaimed contacts; per-claim overrides land in P1.
+    /// Resolves which material plays — the single global material, or nil
+    /// when Surface Feel is off. (Per-gesture materials were removed; the
+    /// whole pad plays one material.)
     func surfaceMaterial(for gesture: String) -> Material? {
+        _ = gesture
         let s = surfaceFeel
         guard s.enabled else { return nil }
-        if let override = s.gestureMaterials[gesture]?.lowercased() {
-            switch override {
-            case "off":    return nil
-            case "global": return s.resolvedGlobalMaterial()
-            default:
-                guard let base = Material.preset(named: override) else { return nil }
-                return s.materialOverrides[override] ?? base
-            }
-        }
         return s.resolvedGlobalMaterial()
     }
 

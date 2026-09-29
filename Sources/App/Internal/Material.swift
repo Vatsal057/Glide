@@ -110,12 +110,13 @@ struct SurfaceFeelSettings: Equatable {
     var intensity: Double = 0.8
     /// Whether contact size (press) biases pulse strength (decided: yes).
     var pressSizeScaling: Bool = true
-    /// Per-gesture overrides: gesture key → preset name, "global", or "off".
-    /// Absent key → global material. Parsed and round-tripped in P0; the
-    /// engine consults it per claimed contact in P1.
-    var gestureMaterials: [String: String] = [:]
     /// Preset name → user-tuned material. Applied over the built-in preset.
     var materialOverrides: [String: Material] = [:]
+    /// Procedural texture sound: each material plays its own short voice
+    /// per tick, Snick-style. Off by default until the voices are tuned.
+    var soundEnabled: Bool = false
+    /// 0...1 master volume for the texture sound.
+    var soundVolume: Double = 0.8
 
     /// The material that plays for unclaimed contacts.
     func resolvedGlobalMaterial() -> Material {
@@ -128,7 +129,7 @@ struct SurfaceFeelSettings: Equatable {
         var n = s
         n.intensity = min(max(n.intensity, 0), 1)
         if Material.preset(named: n.material) == nil { n.material = "felt" }
-        n.gestureMaterials = n.gestureMaterials.filter { !$0.key.isEmpty }
+        n.soundVolume = min(max(n.soundVolume, 0), 1)
         n.materialOverrides = Dictionary(
             uniqueKeysWithValues:
                 n.materialOverrides.compactMap { key, material in

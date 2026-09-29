@@ -9,6 +9,9 @@ import Foundation
 /// multitouch thread reads (same pattern as the TrackPoint/Edge caches).
 struct SurfaceFeelSnapshot: Equatable {
     var enabled: Bool = false
+    /// Whether the General haptic master is on. When false but sound is on,
+    /// the layer still runs — ticks are heard, not felt.
+    var hapticsOn: Bool = true
     var material: Material = .felt
     var intensity: Double = 0.8
     var pressSizeScaling: Bool = true
@@ -46,12 +49,21 @@ enum SurfaceFeelEngine {
     /// setters — i.e. wherever the cached value can go stale.
     static func settingsDidChange() {
         let s = Settings.shared
+        let feel = s.surfaceFeel
+        let hapticsOn = s.hapticFeedbackEnabled
+        // The layer runs when either output channel is live. Sound is its
+        // own channel: it keeps playing when the General haptic master is
+        // off, so the tick path stays alive for audio-only texture.
         TouchTracker.updateSurfaceFeelCache(SurfaceFeelSnapshot(
-            enabled: s.surfaceFeel.enabled && s.hapticFeedbackEnabled,
-            material: s.surfaceFeel.resolvedGlobalMaterial(),
-            intensity: s.surfaceFeel.intensity,
-            pressSizeScaling: s.surfaceFeel.pressSizeScaling
+            enabled: feel.enabled && (hapticsOn || feel.soundEnabled),
+            hapticsOn: hapticsOn,
+            material: feel.resolvedGlobalMaterial(),
+            intensity: feel.intensity,
+            pressSizeScaling: feel.pressSizeScaling
         ))
+        TextureSound.shared.updateSettings(enabled: feel.enabled && feel.soundEnabled,
+                                           volume: feel.soundVolume,
+                                           materialKey: feel.material)
         MultitouchBridge.shared.updateMinimumContactCount()
     }
 
@@ -103,6 +115,7 @@ enum SurfaceFeelEngine {
                            mmPerUnitX: mmPerUnitX, mmPerUnitY: mmPerUnitY,
                            material: snapshot.material, intensity: snapshot.intensity,
                            pressSizeScaling: snapshot.pressSizeScaling,
+                           hapticsOn: snapshot.hapticsOn,
                            timestamp: timestamp)
         }
         player.endFrame()

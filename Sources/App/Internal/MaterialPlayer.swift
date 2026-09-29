@@ -41,10 +41,12 @@ final class MaterialPlayer {
     }
 
     /// Feeds one contact's new position (normalised 0...1 coordinates).
+    /// `hapticsOn` gates the actuator pulses; the texture voice plays
+    /// whenever its own toggle is on, independent of the haptic master.
     func consume(contactID: Int32, x: Float, y: Float, size: Float,
                  mmPerUnitX: Double, mmPerUnitY: Double,
                  material: Material, intensity: Double, pressSizeScaling: Bool,
-                 timestamp: TimeInterval) {
+                 hapticsOn: Bool, timestamp: TimeInterval) {
         var st = contacts[contactID] ?? ContactState()
         st.frameID = frameID
 
@@ -117,7 +119,9 @@ final class MaterialPlayer {
             }
             strength = intensityCapped(strength, intensity: intensity)
             if outcome.isAttenuated { strength = weakened(strength) }
-            engine.pulse(strength)
+            if hapticsOn { engine.pulse(strength) }
+            // The texture's voice, if enabled — one short lock inside.
+            TextureSound.shared.play(strength: strength)
         }
 
         if material.burst > 1 {

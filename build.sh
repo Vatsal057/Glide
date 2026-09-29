@@ -300,6 +300,7 @@ for arch in "${ARCHS[@]}"; do
         -framework IOKit \
         -framework CoreGraphics \
         -framework UniformTypeIdentifiers \
+        -framework AVFoundation \
         -o "$out" \
         "${SOURCES[@]}" \
         "$c_out" \
