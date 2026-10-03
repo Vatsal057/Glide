@@ -17,6 +17,7 @@ final class MultitouchBridge {
         guard !isRunning else { return }
         if GLDTStart(callback, nil) {
             isRunning = true
+            updateMinimumContactCount()
             AppLogger.debug("[MT] Started C-Bridge")
         } else {
             AppLogger.debug("[MT] Failed to start C-Bridge. Status: \(GLDTGetLastStartStatus())")
@@ -51,7 +52,8 @@ final class MultitouchBridge {
 
     /// Fewest contacts a frame must carry to reach Swift. Defaults to 3 — every
     /// gesture rule's floor — so one- and two-finger cursor work never crosses
-    /// the bridge. The corner TrackPoint and Edge Controls lower it to 1 while enabled.
+    /// the bridge. The corner TrackPoint, Edge Controls, or single-finger surface feel
+    /// lower it to 1; two-finger scroll scope lowers it to 2.
     func setMinimumContactCount(_ count: Int) {
         GLDTSetMinimumContactCount(Int32(count))
     }
@@ -66,7 +68,19 @@ final class MultitouchBridge {
             Settings.shared.edgeControls.leftEdge != .none ||
             Settings.shared.edgeControls.rightEdge != .none
         )
-        let surfaceFeelActive = Settings.shared.surfaceFeel.enabled
-        setMinimumContactCount((trackPointActive || edgeControlsActive || surfaceFeelActive) ? 1 : 3)
+        let feel = Settings.shared.surfaceFeel
+        let surfaceFeelActive = feel.enabled && (
+            Settings.shared.hapticFeedbackEnabled || feel.soundEnabled
+        )
+        let surfaceFeelNeedsOne = surfaceFeelActive && (feel.contactScope == .both || feel.contactScope == .cursor)
+        let surfaceFeelNeedsTwo = surfaceFeelActive && feel.contactScope == .scroll
+
+        if trackPointActive || edgeControlsActive || surfaceFeelNeedsOne {
+            setMinimumContactCount(1)
+        } else if surfaceFeelNeedsTwo {
+            setMinimumContactCount(2)
+        } else {
+            setMinimumContactCount(3)
+        }
     }
 }

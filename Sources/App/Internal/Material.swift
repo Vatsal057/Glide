@@ -95,6 +95,28 @@ extension Material {
 }
 
 // ─────────────────────────────────────────────
+// MARK: - SurfaceFeelContactScope
+// ─────────────────────────────────────────────
+
+/// Determines which touch interactions trigger surface feel (haptic & audio).
+enum SurfaceFeelContactScope: String, CaseIterable, Codable {
+    /// Plays for both single-finger cursor movement and two-finger scrolling.
+    case both = "both"
+    /// Plays only for single-finger cursor movement.
+    case cursor = "cursor"
+    /// Plays only for two-finger scrolling.
+    case scroll = "scroll"
+
+    var displayName: String {
+        switch self {
+        case .both:   return "Both"
+        case .cursor: return "1 Finger"
+        case .scroll: return "Scroll"
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
 // MARK: - SurfaceFeelSettings
 // ─────────────────────────────────────────────
 
@@ -104,6 +126,8 @@ struct SurfaceFeelSettings: Equatable {
     /// Master switch for the continuous texture layer. P0 default is off —
     /// opt in via config until feel + CPU are validated.
     var enabled: Bool = false
+    /// Active finger scope: both (1 finger + scroll), cursor (1 finger only), or scroll (2 fingers only).
+    var contactScope: SurfaceFeelContactScope = .both
     /// Global surface material: a preset name ("felt", "glass", …).
     var material: String = "felt"
     /// 0...1 — caps how strong texture pulses may get.

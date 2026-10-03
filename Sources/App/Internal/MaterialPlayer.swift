@@ -47,6 +47,7 @@ final class MaterialPlayer {
         var lastX: Float = 0
         var lastY: Float = 0
         var hasLastPosition = false
+        var strengthIndex = 0
         var ticksInBurst = 0
         var swallowedTeeth = 0
         /// Smoothed relief height (soft-response transient shaping).
@@ -121,6 +122,7 @@ final class MaterialPlayer {
         cfg.maximumTickRate = max(material.maxTickRate, 1)
         cfg.maximumTicksPerSample = 3
         cfg.attenuationVelocity = 400  // fast swipes tick softer, not harder
+        cfg.idleTimeout = 2.0          // Give ample time for finger pauses during single-finger cursor movement
         st.accumulator.configuration = cfg
 
         defer { contacts[contactID] = st }
@@ -146,6 +148,7 @@ final class MaterialPlayer {
             emitCount -= swallowed
         }
 
+        let presetStrengths = material.effectiveStrengths
         for _ in 0..<emitCount {
             // ── Sample the relief field at the finger's position.
             let (h, _) = HapticField.sample(material: render.fieldKey, x: x, y: y)
@@ -174,17 +177,23 @@ final class MaterialPlayer {
             // ── Minimum force: relief below the floor stays silent.
             guard force >= render.minForce else { continue }
 
-            // ── Strength from the force map; relief ≥ 0.85 reserves the
-            //    strong tap (the actuator's strongest standard pattern),
-            //    exactly the orange relief in the response map.
+            // ── Strength from the force map and material preset rhythm.
             let norm = min(force / max(render.maxForce, 0.1), 1)
             var strength: HapticStrength
             if hr >= Self.strongTapThreshold {
                 strength = .strong
-            } else if norm >= 0.45 {
+            } else if norm >= 0.28 {
                 strength = .medium
             } else {
                 strength = .weak
+            }
+
+            let presetPreferred = presetStrengths[st.strengthIndex % presetStrengths.count]
+            st.strengthIndex += 1
+            if presetPreferred == .strong && hr > 0.55 {
+                strength = .strong
+            } else if presetPreferred == .medium && strength == .weak && hr > 0.18 {
+                strength = .medium
             }
 
             if pressSizeScaling {
@@ -238,7 +247,7 @@ final class MaterialPlayer {
     /// Normalised press 0...1 from the rolling size calibration.
     private func pressure01(smoothed: Float, minimum: Float, maximum: Float) -> Double {
         let span = maximum - minimum
-        guard span > 0.0001 else { return 0.5 }
+        guard span > 0.35 else { return 0.5 }
         return Double(min(max((smoothed - minimum) / span, 0), 1))
     }
 

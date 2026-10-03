@@ -27,7 +27,7 @@ enum SoundProfile: String, CaseIterable {
         case .tactile:  return "Filtered noise shaped by the surface."
         case .tonal:    return "A resonant tone per material."
         case .rounded:  return "Softened attack, mellow body."
-        case .melodic:  return "Pentatonic notes shaped by surface relief."
+        case .melodic:  return "Soft tonal drift that breathes with the relief."
         }
     }
 }
@@ -44,8 +44,8 @@ enum SoundProfile: String, CaseIterable {
 /// Voices are pre-rendered once per material (main thread). Each haptic tick
 /// schedules the current profile's voice on a bounded 3-voice mix with
 /// oldest-steal, so fast movement layers into a continuous rasp instead of
-/// machine-gunning. The melodic profile plays pentatonic grains whose pitch
-/// is quantized from the same relief height the haptics sampled.
+/// machine-gunning. The melodic profile plays soft grains whose pitch
+/// drifts gently with the same relief height the haptics sampled.
 ///
 /// Threading: `play` runs on the multitouch thread — one short lock around
 /// the node pool, then the thread-safe `AVAudioPlayerNode.scheduleBuffer`.
@@ -58,7 +58,7 @@ final class TextureSound {
         var tactile: AVAudioPCMBuffer
         var tonal: AVAudioPCMBuffer
         var rounded: AVAudioPCMBuffer
-        var melodic: [AVAudioPCMBuffer]  // 10 pentatonic grains, low → high
+        var melodic: [AVAudioPCMBuffer]  // 10 drift grains, base → +4 semitones
         var tickLen: Double              // longest one-shot, for steal accounting
         var grainLen: Double
     }
@@ -88,9 +88,13 @@ final class TextureSound {
     private static let poolSize = 6
     private static let sampleRate = 44100.0
     /// Seconds of silence before the engine stops itself.
-    private static let idleStopAfter = 2.0
-    /// Pentatonic scale, two octaves: C D E G A × 2.
-    private static let pentatonicSemis = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21]
+    private static let idleStopAfter = 8.0
+    /// Gentle pitch drift, not a scale: 10 grains spanning a major third
+    /// (4 semitones) above the base. Steps are ~0.4 semitones — below the
+    /// threshold of "note" perception — so relief reads as a soft tonal
+    /// breathing rather than an instrumental melody.
+    private static let driftSemis = [0.0, 0.44, 0.89, 1.33, 1.78,
+                                     2.22, 2.67, 3.11, 3.56, 4.0]
 
     private init() {}
 
@@ -124,17 +128,20 @@ final class TextureSound {
         self.materialKey = materialKey.lowercased()
         self.profile = profile
         self.tone = tone
+        if enabled {
+            self.lastTick = CFAbsoluteTimeGetCurrent()
+        }
         lock.unlock()
 
         ensureEngine()
         applyTone()
-        if shouldStart {
+        if shouldStart || enabled {
             startEngineIfNeeded()
         } else if shouldStop {
             lock.lock()
             let eng = engine
             lock.unlock()
-            eng?.stop()
+            eng?.pause()
         }
     }
 
@@ -159,15 +166,16 @@ final class TextureSound {
             }
         }
         for node in currentNodes {
-            if eng.isRunning && !node.isPlaying { node.play() }
+            node.stop()
+            node.play()
         }
     }
 
     // MARK: - Tick playback (multitouch thread)
 
     /// Schedules the current material's voice once. `h` is the relief height
-    /// (0...1) the haptics just sampled — the melodic profile quantizes it to
-    /// a pentatonic pitch. No-op unless enabled.
+    /// (0...1) the haptics just sampled — the melodic profile drifts its
+    /// pitch gently with it. No-op unless enabled.
     func play(strength: HapticStrength, h: Double) {
         lock.lock()
         guard enabled, let running = engine, !nodes.isEmpty else {
@@ -244,6 +252,7 @@ final class TextureSound {
             self.ensureEngine()
             self.startEngineIfNeeded()
             self.lock.lock()
+            self.lastTick = CFAbsoluteTimeGetCurrent()
             guard let engine = self.engine, engine.isRunning else {
                 self.lock.unlock()
                 return
@@ -262,7 +271,6 @@ final class TextureSound {
             case .melodic:  buffer = set.melodic[5]
             }
             node.volume = gain
-            if !node.isPlaying { node.play() }
             node.scheduleBuffer(buffer, at: nil, options: .interrupts)
         }
         if Thread.isMainThread { playBlock() }
@@ -277,6 +285,7 @@ final class TextureSound {
         lock.lock()
         defer { lock.unlock() }
         guard engine == nil else { return }
+        self.lastTick = CFAbsoluteTimeGetCurrent()
         let eng = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate,
                                    channels: 1)!
@@ -284,6 +293,10 @@ final class TextureSound {
             voices[preset.name] = renderVoiceSet(for: preset.name)
         }
         let subMixer = AVAudioMixerNode()
+        // Master attenuation: 3 stacked voices at peak UI volume would hit
+        // ~2.7x and clip hard (which is what stresses speakers). 0.3 keeps
+        // the worst case under 1.0 while staying clearly audible.
+        subMixer.volume = 0.3
         let eq = AVAudioUnitEQ(numberOfBands: 1)
         if let band = eq.bands.first {
             band.filterType = .lowPass
@@ -304,19 +317,17 @@ final class TextureSound {
         }
         engine = eng
 
-        // Idle watchdog: stop the engine after silence so the feature
+        // Idle watchdog: pause the engine after silence so the feature
         // costs nothing when the finger is still.
         idleTimer?.invalidate()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
             [weak self] _ in
             guard let self else { return }
             self.lock.lock()
-            // Any 2 s of silence stops the engine — whether the sound is
-            // enabled (finger still) or this was just a UI preview.
             let shouldIdle = (self.engine?.isRunning ?? false)
                 && (CFAbsoluteTimeGetCurrent() - self.lastTick > Self.idleStopAfter)
             self.lock.unlock()
-            if shouldIdle { self.engine?.stop() }
+            if shouldIdle { self.engine?.pause() }
         }
     }
 
@@ -334,7 +345,7 @@ final class TextureSound {
     private struct VoiceCharacter {
         var noiseCenter: Double  // tactile bandpass center, Hz
         var toneRoot: Double     // tonal root, Hz
-        var melodicBase: Double   // pentatonic base, Hz
+        var melodicBase: Double   // drift base, Hz
     }
 
     private static func character(for key: String) -> VoiceCharacter {
@@ -356,14 +367,16 @@ final class TextureSound {
                                    duration: 0.16, decay: 0.05, gain: 0.8, attackMs: 2)
         let rounded = renderNoiseTick(center: min(c.noiseCenter, 1200), q: 1.0,
                                       duration: 0.12, gain: 0.85, attackMs: 8)
-        let melodic = Self.pentatonicSemis.map { semi -> AVAudioPCMBuffer in
-            let f = c.melodicBase * pow(2.0, Double(semi) / 12.0)
-            return renderToneTick(freq: f, secondPartial: 0.25,
-                                  duration: 0.28, decay: 0.09, gain: 0.75, attackMs: 3,
-                                  detuneCents: Double(semi % 3) * 6 - 6)
+        let melodic = Self.driftSemis.map { semi -> AVAudioPCMBuffer in
+            let f = c.melodicBase * pow(2.0, semi / 12.0)
+            // Near-sine, slow attack, long soft body: a hum that drifts,
+            // not a note that plucks. Quieter than the other voices so it
+            // sits underneath rather than leading.
+            return renderToneTick(freq: f, secondPartial: 0.12,
+                                  duration: 0.40, decay: 0.10, gain: 0.62, attackMs: 30)
         }
         return VoiceSet(tactile: tactile, tonal: tonal, rounded: rounded,
-                        melodic: melodic, tickLen: 0.16, grainLen: 0.28)
+                        melodic: melodic, tickLen: 0.16, grainLen: 0.40)
     }
 
     /// Bandpassed-noise tick: white noise through a lowpass-minus-lowpass

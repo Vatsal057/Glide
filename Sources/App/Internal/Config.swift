@@ -144,6 +144,7 @@ struct GlideConfig {
     /// field-name → value (e.g. ["tooth_mm": 2.5]).
     struct SurfaceFeel {
         var enabled: Bool = false
+        var contactScope: String = "both"
         var material: String = "felt"
         var intensity: Double = 0.8
         var pressSizeScaling: Bool = true
@@ -195,6 +196,7 @@ extension GlideConfig {
         cfg.haptics = Dictionary(uniqueKeysWithValues: s.hapticAssignments.map { ($0.key.rawValue, $0.value.rawValue) })
         let sf = s.surfaceFeel
         cfg.surfaceFeel.enabled = sf.enabled
+        cfg.surfaceFeel.contactScope = sf.contactScope.rawValue
         cfg.surfaceFeel.material = sf.material
         cfg.surfaceFeel.intensity = sf.intensity
         cfg.surfaceFeel.pressSizeScaling = sf.pressSizeScaling
@@ -384,6 +386,14 @@ extension GlideConfig {
     func toSurfaceFeel() -> SurfaceFeelSettings {
         var s = SurfaceFeelSettings()
         s.enabled          = surfaceFeel.enabled
+        switch surfaceFeel.contactScope.lowercased() {
+        case "cursor", "one_finger", "1", "single":
+            s.contactScope = .cursor
+        case "scroll", "two_finger", "2":
+            s.contactScope = .scroll
+        default:
+            s.contactScope = .both
+        }
         s.material         = surfaceFeel.material
         s.intensity        = surfaceFeel.intensity
         s.pressSizeScaling = surfaceFeel.pressSizeScaling
@@ -574,6 +584,7 @@ enum GlideConfigSerializer {
             "  # ── Surface feel (FeelMyMac-style trackpad textures) ──",
             "  surface_feel:",
             "    enabled: \(config.surfaceFeel.enabled ? "true" : "false")",
+            "    contact_scope: \(config.surfaceFeel.contactScope)",
             "    material: \(config.surfaceFeel.material)",
             "    intensity: \(String(format: "%.2f", config.surfaceFeel.intensity))",
             "    press_size_scaling: \(config.surfaceFeel.pressSizeScaling ? "true" : "false")",
@@ -913,6 +924,7 @@ enum GlideConfigParser {
             // unconsumed line, so that case must not advance it again.
             switch key {
             case "enabled":            sf.enabled          = boolVal(val)   ?? sf.enabled;          i += 1
+            case "contact_scope", "scope": sf.contactScope = stringVal(val) ?? sf.contactScope;    i += 1
             case "material":           sf.material         = stringVal(val) ?? sf.material;         i += 1
             case "intensity":          sf.intensity        = doubleVal(val) ?? sf.intensity;       i += 1
             case "press_size_scaling": sf.pressSizeScaling = boolVal(val)   ?? sf.pressSizeScaling; i += 1

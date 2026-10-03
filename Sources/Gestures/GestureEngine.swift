@@ -92,6 +92,7 @@ final class GestureEngine {
                                         edgeMargin: Settings.shared.tuning.edgeMargin)
         TrackPointController.shared.applySettings()
         EdgeControlsController.shared.applySettings()
+        SurfaceFeelEngine.settingsDidChange()
         inputManager.setupTaps()
         MultitouchBridge.shared.start(callback: glideMTCallback)
         inputManager.installMonitors()

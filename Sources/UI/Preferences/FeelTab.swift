@@ -1,107 +1,116 @@
 import SwiftUI
 
 // ─────────────────────────────────────────────
-// MARK: - FeelTab — the Material Lab
+// MARK: - FeelTab
+//
+// Preferences tab for Surface Feel — tactile trackpad textures and procedural audio.
+// Follows the standard Glide design system (TuningSection cards, FriendlySlider,
+// explainer texts, and standard system light/dark appearance).
 // ─────────────────────────────────────────────
-//
-// Surface Feel as a lab: one material for the whole trackpad, a live
-// haptic response map (the exact field the renderer samples), four sound
-// profiles, and an advanced page for hardware, force ceiling, and temporal
-// response.
-//
-// Every binding `get` reads live from `store.surfaceFeel` — a captured
-// value makes toggles snap back off, because SwiftUI reconciles the
-// control against a stale `get`.
 
 struct FeelTab: View {
     @EnvironmentObject var store: PreferencesStore
+    @State private var showAdvanced = false
 
     private var settings: SurfaceFeelSettings { store.surfaceFeel }
-
-    @State private var page = 0  // 0 Material · 1 Audio · 2 Advanced
-
-    // Lab palette (the tab renders dark, like lab equipment).
-    private let cardFill = Color(red: 0.105, green: 0.105, blue: 0.125)
-    private let cardStroke = Color.white.opacity(0.08)
-    private let accent = Color(red: 0.70, green: 0.40, blue: 1.0)
-    private let accentSoft = Color(red: 0.70, green: 0.40, blue: 1.0).opacity(0.16)
+    private var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                outputStrip
+            VStack(alignment: .leading, spacing: 24) {
+                introCard
 
-                if settings.enabled && !store.hapticFeedbackEnabled {
-                    soundOnlyNote
-                }
+                if settings.enabled {
+                    scopeSection
+                    outputChannelsSection
+                    materialSection
+                    hapticSection
 
-                Picker("Section", selection: $page) {
-                    Text("Material").tag(0)
-                    Text("Audio").tag(1)
-                    Text("Advanced").tag(2)
-                }
-                .pickerStyle(.segmented)
+                    if settings.soundEnabled {
+                        audioSection
+                    }
 
-                if page == 0 {
-                    materialPage
-                } else if page == 1 {
-                    audioPage
-                } else {
-                    advancedPage
+                    advancedSection
+
+                    HStack {
+                        Spacer()
+                        Button("Reset Surface Feel to Defaults") {
+                            withAnimation { store.resetSurfaceFeel() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             }
             .padding()
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    // MARK: - Output strip
-
-    private var outputStrip: some View {
-        HStack(spacing: 12) {
-            outputCard(
-                title: "Haptic output",
-                active: settings.enabled,
-                toggle: hapticOutputBinding
-            )
-            outputCard(
-                title: "Audio output",
-                active: settings.soundEnabled,
-                toggle: audioOutputBinding
-            )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: settings.enabled)
         }
     }
 
-    private func outputCard(title: String, active: Bool,
-                            toggle: Binding<Bool>) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                Text(active ? "Active" : "Off")
-                    .font(.subheadline)
-                    .foregroundColor(active ? .green : .secondary)
+    // MARK: - Intro Card
+
+    private var introCard: some View {
+        TuningSection(title: "Surface Feel", icon: "waveform") {
+            Toggle("Enable trackpad surface textures", isOn: binding(\.enabled))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+            explainer("Plays continuous tactile textures and procedural sound under your finger as it moves across the trackpad — like felt, paper, wood, glass, or sand.\n\nIt never interferes with Glide's gestures: TrackPoint and Edge Controls keep their own feel, while cursor movement and scrolling get the surface material.")
+        }
+    }
+
+    // MARK: - Scope Section
+
+    private var scopeSection: some View {
+        TuningSection(title: "Active Touch Scope", icon: "hand.point.up.left") {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Touch Scope", selection: binding(\.contactScope)) {
+                    ForEach(SurfaceFeelContactScope.allCases, id: \.self) { scope in
+                        Text(scope.displayName).tag(scope)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
-            Spacer()
-            Toggle(title, isOn: toggle)
-                .labelsHidden()
-                .toggleStyle(.switch)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+
+            explainer(scopeExplainer)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity)
-        .background(cardFill)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .stroke(cardStroke, lineWidth: 1))
+    }
+
+    private var scopeExplainer: String {
+        switch settings.contactScope {
+        case .both:
+            return "Active for both 1-finger cursor movement and 2-finger scrolling. Three- and four-finger gestures remain silent."
+        case .cursor:
+            return "Active only for 1-finger cursor movement. Two-finger scrolling and multi-finger gestures remain silent."
+        case .scroll:
+            return "Active only for 2-finger scrolling (like a tactile notched scroll wheel). 1-finger cursor movement and gestures remain silent."
+        }
+    }
+
+    // MARK: - Output Channels
+
+    private var outputChannelsSection: some View {
+        TuningSection(title: "Output Channels", icon: "speaker.wave.2") {
+            if !store.hapticFeedbackEnabled {
+                soundOnlyNote
+            }
+
+            Toggle("Procedural texture sound", isOn: binding(\.soundEnabled))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+            explainer("Synthesizes real-time acoustic grains per tick matching the surface relief. Works alongside haptics or standalone for audio-only feedback.")
+        }
     }
 
     private var soundOnlyNote: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundColor(.orange)
-            Text(settings.soundEnabled
-                 ? "Haptic feedback is off in General — you'll hear the texture but feel nothing."
-                 : "Haptic feedback is off in General, so the texture is silent. Turn on Audio output above to hear it without the buzz.")
+            Text("Haptic feedback is turned off in General preferences — you will hear the texture sound if enabled, but feel no physical pulses.")
                 .font(.callout)
                 .foregroundColor(.orange)
                 .fixedSize(horizontal: false, vertical: true)
@@ -110,395 +119,306 @@ struct FeelTab: View {
                 .font(.callout)
         }
         .padding(12)
-        .background(Color.orange.opacity(0.10))
+        .background(Color.orange.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 
-    // MARK: - Material page
+    // MARK: - Material Section
 
-    private var materialPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            featuredCard
-            surfaceGrid
-            labCard {
-                VStack(spacing: 12) {
-                    sliderRow(title: "Surface roughness",
-                              value: roughnessBinding, range: 0...1,
-                              format: { "\(Int(($0 * 100).rounded()))%" })
-                    sliderRow(title: "Pattern spacing",
-                              value: spacingBinding, range: 0.5...2,
-                              format: { String(format: "%.2fx", $0) })
+    private var materialSection: some View {
+        TuningSection(title: "Surface Material", icon: "square.grid.3x3") {
+            explainer("Select the tactile material for the trackpad. Click Audition or any material to feel and hear its texture.")
+
+            VStack(spacing: 8) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                                    GridItem(.flexible(), spacing: 10)],
+                          spacing: 10) {
+                    ForEach(Material.presets, id: \.name) { preset in
+                        materialTile(name: preset.name,
+                                     isSelected: settings.material.lowercased() == preset.name)
+                    }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+
+            Divider().padding(.horizontal, 12).padding(.top, 8)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("HAPTIC RESPONSE MAP")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(specLine)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                ResponseMapView(materialKey: settings.material.lowercased())
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.1), lineWidth: 1))
+
+                explainer("Brightness indicates relief force, bloom represents softness, and orange highlights high-relief peaks.")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 
-    private var featuredCard: some View {
-        let key = settings.material.lowercased()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(key.capitalized)
-                        .font(.title3.weight(.semibold))
-                    Text(HapticField.descriptor(for: key))
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                Text("HAPTIC RESPONSE MAP")
-                    .font(.caption2.weight(.bold))
-                    .foregroundColor(accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(accentSoft)
-                    .clipShape(Capsule(style: .continuous))
-            }
-            ResponseMapView(materialKey: key)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(cardStroke, lineWidth: 1))
-            Text("Brightness is force, pale bloom is softness, and feature size is real spacing. Orange marks Strong Tap-eligible relief.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(specLine)
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-        .padding(14)
-        .background(cardFill)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(cardStroke, lineWidth: 1))
-    }
-
-    private var specLine: String {
-        let mat = Material.preset(named: settings.material) ?? .felt
-        return String(format: "force %.2f–%.2f · grain %.1f mm · ≤%.0f/s",
-                      settings.minForce, settings.maxForce,
-                      mat.toothMM, mat.maxTickRate)
-    }
-
-    private var surfaceGrid: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("SURFACE")
-                .font(.caption2.weight(.bold))
-                .foregroundColor(.secondary)
-            Text("Choose the surface and its spatial character. The visible map is the field sampled by the haptic renderer.")
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                GridItem(.flexible(), spacing: 12)],
-                      spacing: 12) {
-                ForEach(Material.presets, id: \.name) { preset in
-                    surfaceCard(name: preset.name,
-                                isSelected: settings.material.lowercased() == preset.name)
-                }
-            }
-        }
-    }
-
-    private func surfaceCard(name: String, isSelected: Bool) -> some View {
+    private func materialTile(name: String, isSelected: Bool) -> some View {
         Button {
             store.updateSurfaceFeel { $0.material = name }
             auditionMaterial(name)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
                 Group {
                     if let img = TextureArt.image(for: name) {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                     } else {
-                        Color.white.opacity(0.05)
+                        Color.secondary.opacity(0.15)
                     }
                 }
-                .frame(height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                HStack(spacing: 6) {
-                    Text(name.capitalized)
-                        .font(.headline)
-                        .foregroundColor(.primary)
-                    Spacer()
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(accent)
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(name.capitalized)
+                            .font(.body.weight(isSelected ? .semibold : .regular))
+                            .foregroundColor(.primary)
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(.accentColor)
+                                .font(.subheadline)
+                        }
                     }
+                    Text(HapticField.descriptor(for: name))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .padding(10)
-            .background(cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isSelected ? accent : cardStroke,
-                        lineWidth: isSelected ? 2.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(8)
+            .background(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.5 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    /// Card-tap audition: walk the relief weak → strong, plus the voice.
+    private var specLine: String {
+        let mat = Material.preset(named: settings.material) ?? .felt
+        return String(format: "grain %.1f mm · ≤%.0f ticks/s", mat.toothMM, mat.maxTickRate)
+    }
+
     private func auditionMaterial(_ name: String) {
         if store.hapticFeedbackEnabled {
-            for i in 0..<10 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.09) { [weak store] in
+            for i in 0..<8 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.08) { [weak store] in
                     guard let store, store.hapticFeedbackEnabled else { return }
-                    let h = Float(i) / 9
-                    HapticEngine.shared.pulse(h >= 0.85 ? .strong : h >= 0.45 ? .medium : .weak)
+                    let h = Float(i) / 7
+                    HapticEngine.shared.pulse(h >= 0.85 ? .strong : h >= 0.40 ? .medium : .weak)
                 }
             }
         }
         TextureSound.shared.preview(materialKey: name)
     }
 
-    // MARK: - Audio page
+    // MARK: - Haptic Section
 
-    private var audioPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Material sounds render on one lightweight engine with an independent level.")
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private var hapticSection: some View {
+        TuningSection(title: "Haptic Feel", icon: "speedometer") {
+            FriendlySlider(
+                title: "Texture intensity",
+                subtitle: "Strength ceiling for surface pulses across the trackpad.",
+                leftLabel: "Subtle",
+                rightLabel: "Pronounced",
+                value: binding(\.intensity)
+            )
 
-            labCard {
-                Toggle(isOn: audioOutputBinding) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Material sound")
-                            .font(.headline)
-                        Text("Follows the same procedural response as the surface, even when haptics are off.")
-                            .font(.callout)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+            Divider().padding(.horizontal, 12)
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                GridItem(.flexible(), spacing: 12)],
-                      spacing: 12) {
-                ForEach(SoundProfile.allCases, id: \.rawValue) { profile in
-                    profileCard(profile,
-                                isSelected: settings.resolvedAudioProfile == profile)
-                }
-            }
+            FriendlySlider(
+                title: "Surface roughness",
+                subtitle: "Amplitude of relief peaks and surface grain.",
+                leftLabel: "Smooth",
+                rightLabel: "Rough",
+                value: binding(\.roughness)
+            )
 
-            labCard {
-                VStack(spacing: 12) {
-                    sliderRow(title: "Volume",
-                              value: volumeBinding, range: 0...1,
-                              format: { "\(Int(($0 * 100).rounded()))%" })
-                    sliderRow(title: "Tone",
-                              value: toneBinding, range: 0...1,
-                              format: { $0 < 0.34 ? "Low" : $0 < 0.67 ? "Mid" : "High" })
-                }
-            }
+            Divider().padding(.horizontal, 12)
 
-            Text("Continuous material uses a bounded three-voice mix; the engine sleeps when the finger is still.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            FriendlySlider(
+                title: "Pattern spacing",
+                subtitle: "Density of the surface grain spacing.",
+                leftLabel: "Dense",
+                rightLabel: "Spaced",
+                value: mappedPatternSpacing
+            )
+
+            Divider().padding(.horizontal, 12)
+
+            Toggle("Scale strength with finger pressure", isOn: binding(\.pressSizeScaling))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
         }
     }
 
-    private func profileCard(_ profile: SoundProfile, isSelected: Bool) -> some View {
-        Button {
-            store.updateSurfaceFeel { $0.audioProfile = profile.rawValue }
-            TextureSound.shared.preview(materialKey: settings.material)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                WaveformThumb(profile: profile)
-                    .frame(height: 44)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                HStack(spacing: 6) {
-                    Text(profile.displayName)
-                        .font(.headline)
-                        .foregroundColor(.primary)
-                    Spacer()
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(accent)
-                    }
-                }
-                Text(profile.blurb)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var mappedPatternSpacing: Binding<Double> {
+        Binding(
+            get: { (settings.patternSpacing - 0.5) / 1.5 },
+            set: { norm in
+                let val = 0.5 + norm * 1.5
+                store.updateSurfaceFeel { $0.patternSpacing = val }
             }
-            .padding(10)
-            .background(cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isSelected ? accent : cardStroke,
-                        lineWidth: isSelected ? 2.5 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        )
     }
 
-    // MARK: - Advanced page
+    // MARK: - Audio Section
 
-    private var advancedPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Hardware selection, output ceiling, and temporal response.")
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            labCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("HARDWARE")
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(.secondary)
-                    HStack {
-                        Text("Trackpad")
-                        Spacer()
-                        Text("Built-in Trackpad")
-                            .foregroundColor(.secondary)
+    private var audioSection: some View {
+        TuningSection(title: "Sound Profile", icon: "waveform") {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Audio Profile", selection: Binding(
+                    get: { settings.resolvedAudioProfile },
+                    set: { profile in
+                        store.updateSurfaceFeel { $0.audioProfile = profile.rawValue }
+                        TextureSound.shared.preview(materialKey: settings.material)
                     }
-                    .font(.callout)
-                    Divider()
-                        .background(cardStroke)
-                    Button("Restore defaults") { store.resetSurfaceFeel() }
-                        .font(.callout)
+                )) {
+                    ForEach(SoundProfile.allCases, id: \.self) { prof in
+                        Text(prof.displayName).tag(prof)
+                    }
                 }
-            }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
 
-            labCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("RESPONSE")
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(.secondary)
-                    sliderRow(title: "Minimum force",
-                              value: minForceBinding, range: 0.10...19.00,
-                              format: { String(format: "%.2f", $0) })
-                    sliderRow(title: "Maximum force",
-                              value: maxForceBinding, range: 0.10...19.00,
-                              format: { String(format: "%.2f", $0) })
-                    if settings.maxForce >= 18.99 {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.orange)
-                            Text("Maximum ceiling selected. Strong relief uses the protected Strong Tap pattern — Apple's strongest standard tap — without taking over system clicks.")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Crisp")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Slider(value: softResponseBinding, in: 0...1)
-                            Text("Soft")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Text("Soft response")
-                            .font(.callout)
-                        Text("Crisp changes faster; Soft lengthens the material-specific transient. The minimum movement distance is unchanged.")
+                HStack(spacing: 12) {
+                    WaveformThumb(profile: settings.resolvedAudioProfile)
+                        .frame(width: 80, height: 36)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(settings.resolvedAudioProfile.blurb)
                             .font(.caption)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.secondary)
                     }
+                    Spacer()
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+
+                Divider().padding(.horizontal, 12)
+
+                FriendlySlider(
+                    title: "Sound volume",
+                    subtitle: "Master acoustic level for surface audio ticks.",
+                    leftLabel: "Quiet",
+                    rightLabel: "Loud",
+                    value: binding(\.soundVolume)
+                )
+
+                Divider().padding(.horizontal, 12)
+
+                FriendlySlider(
+                    title: "Tone color",
+                    subtitle: "Lowpass filtering from warm body to crisp transient attack.",
+                    leftLabel: "Mellow",
+                    rightLabel: "Bright",
+                    value: binding(\.tone)
+                )
             }
         }
     }
 
-    // MARK: - Shared pieces
+    // MARK: - Advanced Section
 
-    private func labCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(cardFill)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(cardStroke, lineWidth: 1))
-    }
+    private var advancedSection: some View {
+        TuningSection(title: "Advanced", icon: "slider.horizontal.2.square") {
+            DisclosureGroup("Advanced Force & Transient Controls", isExpanded: $showAdvanced) {
+                VStack(spacing: 10) {
+                    FriendlySlider(
+                        title: "Soft response",
+                        subtitle: "Temporal smoothing of the relief signal (crisp transients vs soft body).",
+                        leftLabel: "Crisp",
+                        rightLabel: "Soft",
+                        value: binding(\.softResponse)
+                    )
 
-    private func sliderRow(title: String, value: Binding<Double>,
-                           range: ClosedRange<Double>,
-                           format: @escaping (Double) -> String) -> some View {
-        HStack {
-            Text(title)
-                .frame(minWidth: 118, alignment: .leading)
-            Slider(value: value, in: range)
-            Text(format(value.wrappedValue))
-                .frame(minWidth: 52, alignment: .trailing)
-                .foregroundColor(.secondary)
+                    Divider().padding(.horizontal, 12)
+
+                    FriendlySlider(
+                        title: "Minimum force",
+                        subtitle: "App force units — relief below this stays silent.",
+                        leftLabel: "Low threshold",
+                        rightLabel: "High threshold",
+                        value: mappedMinForce
+                    )
+
+                    Divider().padding(.horizontal, 12)
+
+                    FriendlySlider(
+                        title: "Maximum force",
+                        subtitle: "App force reference for full-scale strength.",
+                        leftLabel: "Sensitive",
+                        rightLabel: "Firm",
+                        value: mappedMaxForce
+                    )
+                }
+                .padding(.top, 8)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
-        .font(.callout)
     }
 
-    // MARK: - Bindings (all `get`s read live from `store.surfaceFeel`)
-
-    private var hapticOutputBinding: Binding<Bool> {
+    private var mappedMinForce: Binding<Double> {
         Binding(
-            get: { store.surfaceFeel.enabled },
-            set: { val in store.updateSurfaceFeel { $0.enabled = val } }
+            get: { (settings.minForce - 0.10) / 18.90 },
+            set: { norm in
+                let val = 0.10 + norm * 18.90
+                store.updateSurfaceFeel { $0.minForce = val }
+            }
         )
     }
 
-    private var audioOutputBinding: Binding<Bool> {
+    private var mappedMaxForce: Binding<Double> {
         Binding(
-            get: { store.surfaceFeel.soundEnabled },
-            set: { val in store.updateSurfaceFeel { $0.soundEnabled = val } }
+            get: { (settings.maxForce - 0.10) / 18.90 },
+            set: { norm in
+                let val = 0.10 + norm * 18.90
+                store.updateSurfaceFeel { $0.maxForce = val }
+            }
         )
     }
 
-    private var roughnessBinding: Binding<Double> {
+    // MARK: - Helpers
+
+    private func binding<T>(_ keyPath: WritableKeyPath<SurfaceFeelSettings, T>) -> Binding<T> {
         Binding(
-            get: { store.surfaceFeel.roughness },
-            set: { val in store.updateSurfaceFeel { $0.roughness = val } }
+            get: { store.surfaceFeel[keyPath: keyPath] },
+            set: { val in store.updateSurfaceFeel { $0[keyPath: keyPath] = val } }
         )
     }
 
-    private var spacingBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.patternSpacing },
-            set: { val in store.updateSurfaceFeel { $0.patternSpacing = val } }
-        )
-    }
-
-    private var volumeBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.soundVolume },
-            set: { val in store.updateSurfaceFeel { $0.soundVolume = val } }
-        )
-    }
-
-    private var toneBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.tone },
-            set: { val in store.updateSurfaceFeel { $0.tone = val } }
-        )
-    }
-
-    private var minForceBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.minForce },
-            set: { val in store.updateSurfaceFeel { $0.minForce = val } }
-        )
-    }
-
-    private var maxForceBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.maxForce },
-            set: { val in store.updateSurfaceFeel { $0.maxForce = val } }
-        )
-    }
-
-    private var softResponseBinding: Binding<Double> {
-        Binding(
-            get: { store.surfaceFeel.softResponse },
-            set: { val in store.updateSurfaceFeel { $0.softResponse = val } }
-        )
+    private func explainer(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
     }
 }
 
@@ -577,30 +497,23 @@ private struct WaveformThumb: View {
                                 y: size.height / 2 - v * size.height * 0.42)
                 if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
             }
-            ctx.stroke(path, with: .color(Color(red: 0.70, green: 0.40, blue: 1.0)),
-                       lineWidth: 1.5)
+            ctx.stroke(path, with: .color(Color.accentColor), lineWidth: 1.5)
         }
     }
 
     private func sample(_ t: Double) -> Double {
         switch profile {
         case .tactile:
-            // Jagged noise burst, fast decay.
             return (lcgNoise(Int(t * 1000), seed: 3) * 0.9) * exp(-t * 7)
         case .tonal:
-            // Clean resonant decay.
             return sin(t * 22 * .pi) * exp(-t * 3.5)
         case .rounded:
-            // Slow attack, mellow.
             let attack = smoothstep(0, 0.3, t)
             return sin(t * 14 * .pi) * attack * exp(-t * 3)
         case .melodic:
-            // Three pitched plucks.
             let p1 = sin(t * 30 * .pi) * exp(-t * 9)
-            let p2 = sin((t - 0.33) * 38 * .pi) * exp(-max(0, t - 0.33) * 9)
-                * (t >= 0.33 ? 1 : 0)
-            let p3 = sin((t - 0.66) * 45 * .pi) * exp(-max(0, t - 0.66) * 9)
-                * (t >= 0.66 ? 1 : 0)
+            let p2 = sin((t - 0.33) * 38 * .pi) * exp(-max(0, t - 0.33) * 9) * (t >= 0.33 ? 1 : 0)
+            let p3 = sin((t - 0.66) * 45 * .pi) * exp(-max(0, t - 0.66) * 9) * (t >= 0.66 ? 1 : 0)
             return (p1 + p3 * 0.8 + p2 * 0.9) * 0.6
         }
     }
