@@ -194,6 +194,9 @@ struct FeelTab: View {
                             .foregroundColor(.primary)
                         Spacer()
                         if isSelected {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .foregroundColor(.accentColor.opacity(0.8))
+                                .font(.caption2)
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(.accentColor)
                                 .font(.subheadline)
@@ -221,16 +224,27 @@ struct FeelTab: View {
     }
 
     private func auditionMaterial(_ name: String) {
-        if store.hapticFeedbackEnabled {
-            for i in 0..<8 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.08) { [weak store] in
-                    guard let store, store.hapticFeedbackEnabled else { return }
-                    let h = Float(i) / 7
-                    HapticEngine.shared.pulse(h >= 0.85 ? .strong : h >= 0.40 ? .medium : .weak)
+        let mat = Material.preset(named: name) ?? .felt
+        let hapticsOn = store.hapticFeedbackEnabled
+        let soundOn = store.surfaceFeel.soundEnabled
+        // Coordinated 5-tick physical swipe simulation (accelerating then decelerating)
+        let intervals: [Double] = [0.0, 0.045, 0.095, 0.155, 0.225]
+        let strengths = mat.effectiveStrengths
+        for (i, t) in intervals.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak store] in
+                guard store != nil else { return }
+                let s = strengths[i % strengths.count]
+                if hapticsOn {
+                    HapticEngine.shared.pulse(s)
+                }
+                if soundOn {
+                    TextureSound.shared.play(strength: s, h: Double(i) / Double(intervals.count - 1))
                 }
             }
         }
-        TextureSound.shared.preview(materialKey: name)
+        if !soundOn {
+            TextureSound.shared.preview(materialKey: name)
+        }
     }
 
     // MARK: - Haptic Section
@@ -511,10 +525,10 @@ private struct WaveformThumb: View {
             let attack = smoothstep(0, 0.3, t)
             return sin(t * 14 * .pi) * attack * exp(-t * 3)
         case .melodic:
-            let p1 = sin(t * 30 * .pi) * exp(-t * 9)
-            let p2 = sin((t - 0.33) * 38 * .pi) * exp(-max(0, t - 0.33) * 9) * (t >= 0.33 ? 1 : 0)
-            let p3 = sin((t - 0.66) * 45 * .pi) * exp(-max(0, t - 0.66) * 9) * (t >= 0.66 ? 1 : 0)
-            return (p1 + p3 * 0.8 + p2 * 0.9) * 0.6
+            let attack = smoothstep(0, 0.22, t)
+            let decay = exp(-t * 2.2)
+            let freq = 12.0 + 3.5 * t
+            return sin(t * freq * .pi) * attack * decay * 0.85
         }
     }
 

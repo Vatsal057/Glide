@@ -107,10 +107,25 @@ final class MaterialPlayer {
 
         // ── Travel in millimetres.
         var deltaMM = 0.0
+        var dirFactor = 1.0
         if st.hasLastPosition {
             let dx = Double(x - st.lastX) * mmPerUnitX
             let dy = Double(y - st.lastY) * mmPerUnitY
             deltaMM = (dx * dx + dy * dy).squareRoot()
+
+            // Directional grain anisotropy:
+            // For directional textures like wood (horizontal grain bands),
+            // moving vertically across grain crosses ridges (higher effective travel),
+            // while moving horizontally along grain feels smoother.
+            if render.fieldKey == "wood" && deltaMM > 0.001 {
+                let absX = abs(dx)
+                let absY = abs(dy)
+                let total = absX + absY
+                if total > 0.0001 {
+                    let crossRatio = absY / total // 1.0 = across grain, 0.0 = along grain
+                    dirFactor = 0.70 + 0.65 * crossRatio
+                }
+            }
         }
         st.lastX = x
         st.lastY = y
@@ -130,10 +145,10 @@ final class MaterialPlayer {
 
         // ── Jitter: perturb the fed distance so tooth spacing feels irregular
         //    (stick-slip is stochastic, not metronomic).
-        var fed = deltaMM
+        var fed = deltaMM * dirFactor
         if material.jitter > 0 {
             let j = (Double.random(in: 0...1) * 2 - 1) * material.jitter
-            fed = max(deltaMM * (1 + j), 0)
+            fed = max(fed * (1 + j), 0)
         }
 
         let outcome = st.accumulator.consume(delta: fed, timestamp: timestamp,

@@ -81,10 +81,10 @@ final class TextureSound {
     private var lastPlay: CFAbsoluteTime = 0
 
     /// Shortest gap between scheduled ticks, shared across contacts.
-    private static let minInterval: TimeInterval = 0.018
+    private static let minInterval: TimeInterval = 0.016
     /// Bounded mix: at most this many material voices overlap; the oldest is
     /// stolen past the cap.
-    private static let maxVoices = 3
+    private static let maxVoices = 4
     private static let poolSize = 6
     private static let sampleRate = 44100.0
     /// Seconds of silence before the engine stops itself.
@@ -350,37 +350,36 @@ final class TextureSound {
 
     private static func character(for key: String) -> VoiceCharacter {
         switch key {
-        case "glass":  return VoiceCharacter(noiseCenter: 4200, toneRoot: 2400, melodicBase: 523)
-        case "felt":   return VoiceCharacter(noiseCenter: 480,  toneRoot: 170,  melodicBase: 262)
-        case "paper":  return VoiceCharacter(noiseCenter: 1900, toneRoot: 520,  melodicBase: 330)
-        case "wood":   return VoiceCharacter(noiseCenter: 850,  toneRoot: 175,  melodicBase: 294)
-        case "sand":   return VoiceCharacter(noiseCenter: 6200, toneRoot: 300,  melodicBase: 392)
-        default:       return VoiceCharacter(noiseCenter: 700,  toneRoot: 420,  melodicBase: 330) // boucle
+        case "glass":  return VoiceCharacter(noiseCenter: 4800, toneRoot: 1800, melodicBase: 587)
+        case "felt":   return VoiceCharacter(noiseCenter: 420,  toneRoot: 140,  melodicBase: 220)
+        case "paper":  return VoiceCharacter(noiseCenter: 2400, toneRoot: 480,  melodicBase: 330)
+        case "wood":   return VoiceCharacter(noiseCenter: 900,  toneRoot: 165,  melodicBase: 262)
+        case "sand":   return VoiceCharacter(noiseCenter: 6500, toneRoot: 280,  melodicBase: 392)
+        default:       return VoiceCharacter(noiseCenter: 650,  toneRoot: 330,  melodicBase: 294) // boucle
         }
     }
 
     private func renderVoiceSet(for key: String) -> VoiceSet {
         let c = Self.character(for: key)
         let tactile = renderNoiseTick(center: c.noiseCenter, q: 1.4,
-                                      duration: 0.09, gain: 0.9, attackMs: 2)
+                                      duration: 0.08, gain: 0.90, attackMs: 2)
         let tonal = renderToneTick(freq: c.toneRoot, secondPartial: 0.35,
-                                   duration: 0.16, decay: 0.05, gain: 0.8, attackMs: 2)
-        let rounded = renderNoiseTick(center: min(c.noiseCenter, 1200), q: 1.0,
-                                      duration: 0.12, gain: 0.85, attackMs: 8)
+                                   duration: 0.15, decay: 0.045, gain: 0.85, attackMs: 2)
+        let rounded = renderNoiseTick(center: min(c.noiseCenter, 1100), q: 1.0,
+                                      duration: 0.11, gain: 0.80, attackMs: 6)
         let melodic = Self.driftSemis.map { semi -> AVAudioPCMBuffer in
             let f = c.melodicBase * pow(2.0, semi / 12.0)
             // Near-sine, slow attack, long soft body: a hum that drifts,
-            // not a note that plucks. Quieter than the other voices so it
-            // sits underneath rather than leading.
-            return renderToneTick(freq: f, secondPartial: 0.12,
-                                  duration: 0.40, decay: 0.10, gain: 0.62, attackMs: 30)
+            // not a note that plucks. Sits underneath rather than leading.
+            return renderToneTick(freq: f, secondPartial: 0.10,
+                                  duration: 0.36, decay: 0.09, gain: 0.65, attackMs: 25)
         }
         return VoiceSet(tactile: tactile, tonal: tonal, rounded: rounded,
-                        melodic: melodic, tickLen: 0.16, grainLen: 0.40)
+                        melodic: melodic, tickLen: 0.15, grainLen: 0.36)
     }
 
     /// Bandpassed-noise tick: white noise through a lowpass-minus-lowpass
-    /// band, exponential decay, raised-cosine attack so buffers never click.
+    /// band, exponential decay, raised-cosine attack and smooth fade tail so buffers never click.
     private func renderNoiseTick(center: Double, q: Double, duration: Double,
                                  gain: Double, attackMs: Double) -> AVAudioPCMBuffer {
         let sr = Self.sampleRate
@@ -397,6 +396,7 @@ final class TextureSound {
         var lcg = UInt64(0x12345678)
 
         var peak: Float = 0
+        let fadeOutFrames = max(Int(0.005 * sr), 16)
         for i in 0..<count {
             let t = Double(i) / sr
             // Deterministic white noise (LCG) — stable previews.
@@ -406,19 +406,27 @@ final class TextureSound {
             lpHi += aHi * (white - lpHi)
             lpLo += aLo * (white - lpLo)
             let band = lpHi - lpLo
-            let env = exp(-t / (duration * 0.4))
+            let env = exp(-t / (duration * 0.38))
             let attack = min(t / (attackMs / 1000), 1.0)
             let shape = 0.5 - 0.5 * cos(Double.pi * attack)
-            let sample = Float(Double(band) * env * gain * shape)
+            var sample = Float(Double(band) * env * shape)
+
+            // Smooth cosine fade tail in final 5ms prevents interruption clicks
+            let remaining = count - 1 - i
+            if remaining < fadeOutFrames {
+                let tailFactor = Double(remaining) / Double(fadeOutFrames)
+                sample *= Float(0.5 - 0.5 * cos(Double.pi * tailFactor))
+            }
+
             ptr[i] = sample
             peak = max(peak, abs(sample))
         }
-        normalize(ptr: ptr, count: count, peak: peak)
+        normalize(ptr: ptr, count: count, peak: peak, targetGain: Float(gain))
         buffer.frameLength = AVAudioFrameCount(count)
         return buffer
     }
 
-    /// Decaying sine (+ second partial) tick with a raised-cosine attack.
+    /// Decaying sine (+ second partial) tick with a raised-cosine attack and smooth fade tail.
     private func renderToneTick(freq: Double, secondPartial: Double,
                                 duration: Double, decay: Double, gain: Double,
                                 attackMs: Double, detuneCents: Double = 0) -> AVAudioPCMBuffer {
@@ -429,6 +437,7 @@ final class TextureSound {
 
         let f = freq * pow(2.0, detuneCents / 1200.0)
         var peak: Float = 0
+        let fadeOutFrames = max(Int(0.005 * sr), 16)
         for i in 0..<count {
             let t = Double(i) / sr
             let env = exp(-t / decay)
@@ -436,11 +445,19 @@ final class TextureSound {
             let shape = 0.5 - 0.5 * cos(Double.pi * attack)
             var s = sin(2 * Double.pi * f * t)
             s += secondPartial * sin(2 * Double.pi * f * 2 * t) * exp(-t / (decay * 0.5))
-            let sample = Float(s * env * gain * shape)
+            var sample = Float(s * env * shape)
+
+            // Smooth cosine fade tail in final 5ms prevents interruption clicks
+            let remaining = count - 1 - i
+            if remaining < fadeOutFrames {
+                let tailFactor = Double(remaining) / Double(fadeOutFrames)
+                sample *= Float(0.5 - 0.5 * cos(Double.pi * tailFactor))
+            }
+
             ptr[i] = sample
             peak = max(peak, abs(sample))
         }
-        normalize(ptr: ptr, count: count, peak: peak)
+        normalize(ptr: ptr, count: count, peak: peak, targetGain: Float(gain))
         buffer.frameLength = AVAudioFrameCount(count)
         return buffer
     }
@@ -452,9 +469,9 @@ final class TextureSound {
                                 frameCapacity: AVAudioFrameCount(frames))!
     }
 
-    private func normalize(ptr: UnsafeMutablePointer<Float>, count: Int, peak: Float) {
+    private func normalize(ptr: UnsafeMutablePointer<Float>, count: Int, peak: Float, targetGain: Float = 0.85) {
         guard peak > 0.001 else { return }
-        let g = 0.85 / peak
+        let g = (0.85 * targetGain) / peak
         for i in 0..<count { ptr[i] *= g }
     }
 }

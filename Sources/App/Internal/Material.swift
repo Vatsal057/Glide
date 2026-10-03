@@ -55,27 +55,27 @@ struct Material: Codable, Equatable {
 // ─────────────────────────────────────────────
 
 extension Material {
-    /// Sparse whisper — a polished surface.
-    static let glass = Material(toothMM: 6.0, strengths: [.weak],
-                                maxTickRate: 12)
-    /// Dense and soft — the default.
-    static let felt = Material(toothMM: 2.5, strengths: [.weak, .weak, .medium],
-                               maxTickRate: 24, jitter: 0.1)
-    /// Dry rasp.
-    static let paper = Material(toothMM: 3.5, strengths: [.weak, .medium],
-                                maxTickRate: 20, jitter: 0.15)
-    /// Regular grain with a knot every ~8th tick.
+    /// Sparse whisper — a polished, near-frictionless surface with rare micro-ticks.
+    static let glass = Material(toothMM: 8.0, strengths: [.weak],
+                                maxTickRate: 10)
+    /// Dense and velvety soft — fine cushioned continuous weave.
+    static let felt = Material(toothMM: 2.2, strengths: [.weak, .weak, .medium],
+                               maxTickRate: 26, jitter: 0.12)
+    /// Dry fibrous rasp — crisp tactile resistance like high-grade sketchbook paper.
+    static let paper = Material(toothMM: 2.8, strengths: [.weak, .medium],
+                                maxTickRate: 22, jitter: 0.18)
+    /// Organic directional grain with distinct knot pulses.
     static let wood = Material(
-        toothMM: 5.0,
-        strengths: [.medium, .medium, .medium, .medium, .medium, .medium, .medium, .strong],
-        maxTickRate: 16, jitter: 0.05)
-    /// Coarse and irregular.
-    static let sand = Material(toothMM: 4.0, strengths: [.weak, .medium, .strong],
-                               maxTickRate: 14, jitter: 0.4)
-    /// Lumpy — clusters of ticks with gaps between.
-    static let boucle = Material(toothMM: 3.0, strengths: [.weak],
-                                 maxTickRate: 18, jitter: 0.2,
-                                 burst: 4, burstGapTeeth: 2)
+        toothMM: 4.2,
+        strengths: [.medium, .medium, .medium, .medium, .medium, .strong],
+        maxTickRate: 18, jitter: 0.08)
+    /// Coarse and tactile — loose granular crunches under the finger.
+    static let sand = Material(toothMM: 3.5, strengths: [.weak, .medium, .strong],
+                               maxTickRate: 16, jitter: 0.42)
+    /// Structured textile — woven clusters with breathable gaps.
+    static let boucle = Material(toothMM: 2.8, strengths: [.weak, .weak, .medium],
+                                 maxTickRate: 20, jitter: 0.22,
+                                 burst: 3, burstGapTeeth: 2)
 
     /// (config key, material), in UI order.
     static let presets: [(name: String, material: Material)] = [
