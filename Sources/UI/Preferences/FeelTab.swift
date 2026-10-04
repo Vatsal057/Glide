@@ -23,9 +23,9 @@ struct FeelTab: View {
                 introCard
 
                 if settings.enabled {
+                    materialSection
                     scopeSection
                     outputChannelsSection
-                    materialSection
                     hapticSection
 
                     if settings.soundEnabled {
@@ -146,23 +146,20 @@ struct FeelTab: View {
 
             Divider().padding(.horizontal, 12).padding(.top, 8)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("HAPTIC RESPONSE MAP")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(specLine)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                ResponseMapView(materialKey: settings.material.lowercased(),
+                                specLine: specLine) { normX, normY in
+                    let (h, _) = HapticField.sample(material: settings.material, x: normX, y: normY)
+                    let strength: HapticStrength = (h >= 0.85) ? .strong : (h >= 0.40 ? .medium : .weak)
+                    if store.hapticFeedbackEnabled {
+                        HapticEngine.shared.pulse(strength)
+                    }
+                    if store.surfaceFeel.soundEnabled {
+                        TextureSound.shared.play(strength: strength, h: Double(h))
+                    } else {
+                        TextureSound.shared.preview(materialKey: settings.material)
+                    }
                 }
-
-                ResponseMapView(materialKey: settings.material.lowercased())
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 1))
-
-                explainer("Brightness indicates relief force, bloom represents softness, and orange highlights high-relief peaks.")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -178,6 +175,7 @@ struct FeelTab: View {
                 Group {
                     if let img = TextureArt.image(for: name) {
                         Image(nsImage: img)
+                            .interpolation(.none)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                     } else {
@@ -189,7 +187,7 @@ struct FeelTab: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(name.capitalized)
+                        Text(name == "boucle" ? "Bouclé" : name.capitalized)
                             .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundColor(.primary)
                         Spacer()
@@ -202,7 +200,7 @@ struct FeelTab: View {
                                 .font(.subheadline)
                         }
                     }
-                    Text(HapticField.descriptor(for: name))
+                    Text(TextureArt.subtitle(for: name))
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -443,52 +441,167 @@ struct FeelTab: View {
 /// The haptic response map: the material's relief field rendered as the
 /// renderer sees it. Brightness is force, pale bloom is softness, orange
 /// marks Strong Tap-eligible relief (h ≥ 0.85).
+/// Matches Feel My Mac's tactile canvas and interactive touch auditioning.
 private struct ResponseMapView: View {
     let materialKey: String
+    let specLine: String
+    var onAuditionCell: ((Float, Float) -> Void)? = nil
 
-    private let nx = 96
-    private let ny = 60
+    @State private var hoverPoint: CGPoint? = nil
+    @State private var isTouching = false
+    @State private var lastCell: (Int, Int)? = nil
+    @State private var lastAuditionTime: CFAbsoluteTime = 0
+    @State private var lastAuditionLocation: CGPoint? = nil
 
-    var body: some View {
-        Canvas { ctx, size in
-            let cw = size.width / CGFloat(nx)
-            let ch = size.height / CGFloat(ny)
-            for j in 0..<ny {
-                for i in 0..<nx {
-                    let x = (Float(i) + 0.5) / Float(nx)
-                    let y = (Float(j) + 0.5) / Float(ny)
-                    let (h, soft) = HapticField.sample(material: materialKey, x: x, y: y)
-                    let rect = CGRect(x: CGFloat(i) * cw, y: CGFloat(j) * ch,
-                                      width: cw + 0.5, height: ch + 0.5)
-                    ctx.fill(Path(rect), with: .color(mapColor(h: h, soft: soft)))
-                }
-            }
-        }
-        .aspectRatio(16 / 10, contentMode: .fit)
-        .background(Color(red: 0.04, green: 0.02, blue: 0.07))
+    private let canvasDimension: CGFloat = 300
+
+    private var displayName: String {
+        materialKey.lowercased() == "boucle" ? "Bouclé" : materialKey.capitalized
     }
 
-    private func mapColor(h: Float, soft: Float) -> Color {
-        if h >= 0.85 {
-            return Color(red: 0.98, green: 0.55, blue: 0.18)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Header: Name + Subtitle on left, "Haptic response map" pill on right
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(displayName)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundColor(.primary)
+                    Text(TextureArt.subtitle(for: materialKey))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Haptic response map")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundColor(Color.accentColor.opacity(0.9))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.accentColor.opacity(0.12))
+                .clipShape(Capsule())
+            }
+
+            // Interactive Texture Area Canvas (Centered 1:1 Square)
+            HStack {
+                Spacer()
+                ZStack {
+                    if let img = TextureArt.image(for: materialKey) {
+                        Image(nsImage: img)
+                            .interpolation(.none)
+                            .resizable()
+                            .aspectRatio(1, contentMode: .fit)
+                    } else {
+                        Color(red: 0.12, green: 0.13, blue: 0.18)
+                    }
+
+                    // Touch bloom halo overlay tracking finger or cursor
+                    if let p = hoverPoint {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    gradient: Gradient(colors: [
+                                        Color.white.opacity(0.55),
+                                        Color.white.opacity(0.20),
+                                        Color.clear
+                                    ]),
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: canvasDimension * 0.14
+                                )
+                            )
+                            .frame(width: canvasDimension * 0.28, height: canvasDimension * 0.28)
+                            .position(p)
+                            .allowsHitTesting(false)
+                            .blendMode(.plusLighter)
+                    }
+                }
+                .frame(width: canvasDimension, height: canvasDimension)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            isTouching = true
+                            let p = val.location
+                            let clampedX = min(max(p.x, 0), canvasDimension)
+                            let clampedY = min(max(p.y, 0), canvasDimension)
+                            hoverPoint = CGPoint(x: clampedX, y: clampedY)
+
+                            let now = CFAbsoluteTimeGetCurrent()
+                            let dist: CGFloat
+                            if let lastLoc = lastAuditionLocation {
+                                dist = hypot(clampedX - lastLoc.x, clampedY - lastLoc.y)
+                            } else {
+                                dist = 999
+                            }
+
+                            let cellX = Int(clampedX / canvasDimension * 48)
+                            let cellY = Int(clampedY / canvasDimension * 48)
+                            let cellChanged = (lastCell?.0 != cellX || lastCell?.1 != cellY)
+
+                            // Rate limit auditions to smooth musical cadence (at least 38ms between notes, or ~8pt travel)
+                            if cellChanged && (dist >= 7.0 || now - lastAuditionTime >= 0.040) {
+                                lastCell = (cellX, cellY)
+                                lastAuditionLocation = CGPoint(x: clampedX, y: clampedY)
+                                lastAuditionTime = now
+                                let normX = Float(clampedX / canvasDimension)
+                                let normY = Float(clampedY / canvasDimension)
+                                onAuditionCell?(normX, normY)
+                            }
+                        }
+                        .onEnded { _ in
+                            isTouching = false
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                hoverPoint = nil
+                            }
+                            lastCell = nil
+                            lastAuditionLocation = nil
+                        }
+                )
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        let clampedX = min(max(location.x, 0), canvasDimension)
+                        let clampedY = min(max(location.y, 0), canvasDimension)
+                        hoverPoint = CGPoint(x: clampedX, y: clampedY)
+                    case .ended:
+                        if !isTouching {
+                            hoverPoint = nil
+                        }
+                    }
+                }
+                Spacer()
+            }
+
+            // Spec Caption
+            Text(TextureArt.specCaption(for: materialKey))
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
+
+            HStack {
+                Spacer()
+                Text(specLine)
+                    .font(.caption2)
+                    .foregroundColor(.secondary.opacity(0.8))
+            }
         }
-        let t = Double(h)
-        let r: Double, g: Double, b: Double
-        if t < 0.5 {
-            let u = t / 0.5
-            r = 0.06 + 0.30 * u
-            g = 0.02 + 0.08 * u
-            b = 0.10 + 0.45 * u
-        } else {
-            let u = (t - 0.5) / 0.5
-            r = 0.36 + 0.55 * u
-            g = 0.10 + 0.25 * u
-            b = 0.55 + 0.30 * u
-        }
-        let bloom = Double(soft) * t * 0.5
-        return Color(red: r + (0.96 - r) * bloom,
-                     green: g + (0.82 - g) * bloom,
-                     blue: b + (0.99 - b) * bloom)
+        .padding(16)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 }
 
