@@ -73,9 +73,9 @@ extension Material {
     static let sand = Material(toothMM: 3.5, strengths: [.weak, .medium, .strong],
                                maxTickRate: 16, jitter: 0.42)
     /// Structured textile — woven clusters with breathable gaps.
-    static let boucle = Material(toothMM: 2.8, strengths: [.weak, .weak, .medium],
-                                 maxTickRate: 20, jitter: 0.22,
-                                 burst: 3, burstGapTeeth: 2)
+    static let boucle = Material(toothMM: 4.6, strengths: [.weak, .weak, .medium],
+                                 maxTickRate: 14, jitter: 0.14,
+                                 burst: 2, burstGapTeeth: 3)
 
     /// (config key, material), in UI order.
     static let presets: [(name: String, material: Material)] = [
