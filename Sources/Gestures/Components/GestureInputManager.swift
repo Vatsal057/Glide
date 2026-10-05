@@ -36,15 +36,31 @@ final class GestureInputManager {
     var lastForceClickTime: TimeInterval = 0
     let forceCooldown: TimeInterval = 0.4
 
+    var lockedCursorPosition: CGPoint?
+
     init(engine: GestureEngine) {
         self.engine = engine
+        Self.enableBackgroundCursorControl()
+    }
+
+    private static func enableBackgroundCursorControl() {
+        typealias CGSConnectionID = Int32
+        guard let cgsHandle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY) else { return }
+        defer { dlclose(cgsHandle) }
+        guard let symMain = dlsym(cgsHandle, "CGSMainConnectionID"),
+              let symSet = dlsym(cgsHandle, "CGSSetConnectionProperty") else { return }
+        typealias CGSMainConnectionIDFunc = @convention(c) () -> CGSConnectionID
+        typealias CGSSetConnectionPropertyFunc = @convention(c) (CGSConnectionID, CGSConnectionID, CFString, CFBoolean) -> Int32
+        let getMainCGS = unsafeBitCast(symMain, to: CGSMainConnectionIDFunc.self)
+        let setProp = unsafeBitCast(symSet, to: CGSSetConnectionPropertyFunc.self)
+        let cid = getMainCGS()
+        _ = setProp(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
     }
 
     func setupTaps() {
         setupSuppressionTap()
         setupClickObservationTap()
-        // The TrackPoint tap is created by setTrackPointSuppression the first time
-        // the stick engages — most users never own an event tap they never use.
+        setupTrackPointTap()
     }
 
     func teardownTaps() {
@@ -143,6 +159,7 @@ final class GestureInputManager {
     // costs the pointer mode nothing.
 
     func setupTrackPointTap() {
+        guard trackPointTap == nil else { return }
         let mask = UInt64(1 << CGEventType.mouseMoved.rawValue)
                  | UInt64(1 << CGEventType.leftMouseDragged.rawValue)
                  | UInt64(1 << CGEventType.rightMouseDragged.rawValue)
@@ -166,6 +183,10 @@ final class GestureInputManager {
                 if cgEvent.getIntegerValueField(.eventSourceUserData) == CursorDriver.syntheticMarker {
                     return Unmanaged.passUnretained(cgEvent)
                 }
+                if let locked = GestureEngine.shared.inputManager?.lockedCursorPosition {
+                    CGWarpMouseCursorPosition(locked)
+                    return nil
+                }
                 return nil
             },
             userInfo: nil)
@@ -186,8 +207,14 @@ final class GestureInputManager {
     func setPointerSuppression(_ active: Bool, owner: PointerSuppressionOwner) {
         if active {
             pointerSuppressionOwners.insert(owner)
+            if owner == .edgeControls && lockedCursorPosition == nil {
+                lockedCursorPosition = CGEvent(source: nil)?.location
+            }
         } else {
             pointerSuppressionOwners.remove(owner)
+            if owner == .edgeControls || pointerSuppressionOwners.isEmpty {
+                lockedCursorPosition = nil
+            }
         }
         applyPointerSuppression(!pointerSuppressionOwners.isEmpty)
     }
@@ -196,12 +223,24 @@ final class GestureInputManager {
         guard active != trackPointSuppressionEnabled else { return }
         // Create on demand: the tap only exists once the feature is used.
         if active && trackPointTap == nil { setupTrackPointTap() }
-        guard let tap = trackPointTap else { return }
         trackPointSuppressionEnabled = active
-        CGEvent.tapEnable(tap: tap, enable: active)
+        if active {
+            Self.enableBackgroundCursorControl()
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(0))
+            if let tap = trackPointTap {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+        } else {
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+            if let tap = trackPointTap {
+                CGEvent.tapEnable(tap: tap, enable: false)
+            }
+        }
     }
 
     func teardownTrackPointTap() {
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+        lockedCursorPosition = nil
         if let tap = trackPointTap { CGEvent.tapEnable(tap: tap, enable: false) }
         if let src = trackPointSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes) }
         if let tap = trackPointTap { CFMachPortInvalidate(tap) }

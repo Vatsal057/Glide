@@ -788,7 +788,7 @@ struct EdgeControlsSettings: Codable, Equatable {
     var bottomEdge: EdgeAction = .none
     var leftEdge: EdgeAction = .brightness
     var rightEdge: EdgeAction = .volume
-    var marginMm: Double = 12.0
+    var marginMm: Double = 18.0
 
     /// How far a finger must travel along an edge before the gesture commits.
     ///
@@ -809,7 +809,7 @@ struct EdgeControlsSettings: Codable, Equatable {
     /// Whether an edge scroll keeps gliding after the finger lifts.
     var scrollMomentum: Bool = true
 
-    static let marginMmRange: ClosedRange<Double> = 3.0...30.0
+    static let marginMmRange: ClosedRange<Double> = 4.0...35.0
     static let scrollSpeedRange: ClosedRange<Double> = 5.0...80.0
     static let activationTravelMmRange: ClosedRange<Double> = 2.0...15.0
 

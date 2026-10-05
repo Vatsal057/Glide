@@ -82,51 +82,24 @@ final class EdgeGestureEngine {
 
     // MARK: - Activation tuning
 
-    /// How much straighter than sideways the motion must be to count as an edge
-    /// slide. At 2.0, travel along the edge has to be at least twice any drift
-    /// across it, so anything within about 27° of the edge qualifies.
-    private static let directionPurityRatio = 2.0
-
-    /// Inward drift tolerated before the gesture commits. A finger heading into the
-    /// pad is steering the cursor, and it should keep doing so.
-    private static let maxPreArmPerpendicularMm = 3.0
-
-    /// Absolute floor on how far from an edge's ends a gesture may start, applied
-    /// even when the margin is small. Corners are shared ground.
-    private static let minCornerExclusionMm = 12.0
-
-    /// Extra inward room a gesture keeps once it has committed.
-    ///
-    /// Entering is deliberately strict, to stay out of the way of cursor work.
-    /// Staying should not be: by then the finger has already proved intent with a
-    /// straight slide along the edge, and the cost of being wrong has flipped — a
-    /// gesture dropped halfway is worse than one held a little too long.
-    private static let postCommitSlackMm = 10.0
+    /// Extra inward room a gesture keeps once it has engaged.
+    private static let postCommitSlackMm = 12.0
 
     var config: Configuration
     var surfaceSize: TrackpadSurfaceSize = .default
 
-    /// Tracks touch identifiers that did not originate at an edge,
-    /// preventing normal cursor movements from turning into edge controls.
-    private var disqualifiedTouchIds: Set<Int32> = []
+    /// Touch identifiers that originated away from an edge.
+    private var nonEdgeTouchIds: Set<Int32> = []
 
     private var activeGesture: ActiveGesture?
 
     /// Currently active edge being scrubbed (observed by preferences diagram).
     private(set) var activeEdge: TrackpadPhysicalEdge?
 
-    /// Whether this engine currently holds pointer suppression for a committed edge
-    /// gesture. Tracked separately from `activeGesture` so the claim is always
-    /// released, even on the paths that drop the gesture without inspecting it.
-    /// Readable so the `--test-edge-controls` suite can assert it is handed back.
+    /// Whether this engine currently holds pointer suppression for an edge touch.
     private(set) var isSuppressingPointer = false
 
-    /// Whether a gesture has passed the activation gate and is driving its action.
-    ///
-    /// Deliberately separate from `isSuppressingPointer`: the pointer freezes as soon
-    /// as the finger lands in the strip, while committing takes a deliberate slide.
-    /// Conflating the two is what let an earlier version of the test suite believe it
-    /// was checking the activation gate when it was really checking suppression.
+    /// Whether a gesture has passed the activation travel gate and is driving its action.
     var hasCommittedGesture: Bool { activeGesture?.isSwiping == true }
 
     init(config: Configuration = Configuration()) {
@@ -147,7 +120,7 @@ final class EdgeGestureEngine {
     func consume(touch: GLDTouchPoint?, contacts: Int, timestamp: TimeInterval) {
         guard config.isEnabled else {
             if activeGesture != nil { reset() }
-            disqualifiedTouchIds.removeAll(keepingCapacity: true)
+            nonEdgeTouchIds.removeAll(keepingCapacity: true)
             return
         }
 
@@ -160,11 +133,11 @@ final class EdgeGestureEngine {
                 }
                 reset()
             }
-            disqualifiedTouchIds.removeAll(keepingCapacity: true)
+            nonEdgeTouchIds.removeAll(keepingCapacity: true)
             return
         }
 
-        if disqualifiedTouchIds.contains(touch.identifier) {
+        if nonEdgeTouchIds.contains(touch.identifier) {
             return
         }
 
@@ -173,26 +146,32 @@ final class EdgeGestureEngine {
         if let current = activeGesture, current.touchId == touch.identifier {
             advance(current: current, touch: touch, currentPos: currentPos, timestamp: timestamp)
         } else {
-            // Touch must originate at the edge to be considered.
             if activeGesture != nil { reset() }
             beginIfNeeded(touch: touch, currentPos: currentPos, timestamp: timestamp)
         }
     }
 
+    /// The active margin for edge detection and pointer suppression, directly driven by settings.
+    private var effectiveMargin: Double { max(config.marginMm, 6.0) }
+
     // MARK: - Gesture Lifecycle
 
     private func beginIfNeeded(touch: GLDTouchPoint, currentPos: CGPoint, timestamp: TimeInterval) {
-        // Touch must land within the edge margin (touching the edge)
-        guard let (edge, action) = detectEdge(for: currentPos, depth: config.marginMm),
+        // Touch must land within the edge margin
+        let margin = effectiveMargin
+        guard let (edge, action) = detectEdge(for: currentPos, depth: margin),
               action != .none else {
-            // Touch landed away from the edge; disqualify for its entire lifetime
-            disqualifiedTouchIds.insert(touch.identifier)
+            // Only disqualify if the touch originated deep inside the pad away from any active edge
+            if minDistanceToAnyActiveEdge(currentPos) > margin + 6.0 {
+                nonEdgeTouchIds.insert(touch.identifier)
+            }
             return
         }
 
         let tickConfig = makeTickConfiguration(for: action)
         let accumulator = TickAccumulator(configuration: tickConfig)
 
+        let origin = CGEvent(source: nil)?.location
         activeGesture = ActiveGesture(
             touchId: touch.identifier,
             edge: edge,
@@ -202,51 +181,29 @@ final class EdgeGestureEngine {
             isSwiping: false,
             accumulator: accumulator,
             switcherSession: nil,
-            cursorOrigin: CGEvent(source: nil)?.location
+            cursorOrigin: origin
         )
         activeEdge = edge
 
-        // Freeze the pointer the moment the finger lands in the strip — not when the
-        // gesture later commits.
-        //
-        // Waiting for the commit leaves the activation travel unguarded, and those few
-        // millimetres are enough cursor movement to be obvious. It is invisible on the
-        // bottom edge only because macOS largely ignores cursor contribution from
-        // contacts right at the rim, which is also why apps that never suppress at all
-        // appear to behave: they are riding that, and it does not extend as far up the
-        // other three edges.
-        //
-        // The rule is therefore positional, matching what a user actually perceives:
-        // inside an assigned strip the pointer holds still, and it comes back the
-        // moment the finger heads inward. Only touches that *originated* in the strip
-        // qualify, so sweeping in from the middle of the pad keeps steering the cursor.
-        beginPointerSuppression()
+        // Freeze the pointer the moment the finger lands in the edge zone!
+        beginPointerSuppression(at: origin)
     }
 
     private func advance(current: ActiveGesture, touch: GLDTouchPoint, currentPos: CGPoint, timestamp: TimeInterval) {
-        // 1. Edge proximity, with hysteresis: it takes less to keep a gesture than to
-        // start one.
-        //
-        // Fingers do not track straight. Sliding along an edge, especially a long one
-        // or the top where the hand has to reach over, wanders several millimetres
-        // inward — easily more than a tight margin. Holding a committed gesture to the
-        // same threshold it entered on drops it mid-slide, and because dropping it
-        // also releases the pointer, the visible symptom is the cursor lurching back
-        // into life partway through. Once the gesture has earned its commit the
-        // intent is not in doubt, so it gets meaningfully more room.
-        let retainDepth = current.isSwiping
-            ? config.marginMm + Self.postCommitSlackMm
-            : config.marginMm
-        guard isWithinEdge(currentPos, edge: current.edge, depth: retainDepth) else {
+        // Keep mouse suppressed while finger is in or near the edge strip.
+        // If the finger moves deep inward into the trackpad (> margin + slack),
+        // release suppression and return control to normal cursor navigation.
+        let allowedDepth = effectiveMargin + Self.postCommitSlackMm
+        guard isWithinEdge(currentPos, edge: current.edge, depth: allowedDepth) else {
             if current.isSwiping && current.action == .appSwitcher {
                 current.switcherSession?.commit()
             }
-            disqualifiedTouchIds.insert(touch.identifier)
+            nonEdgeTouchIds.insert(touch.identifier)
             reset()
             return
         }
 
-        // 2. Measure movement along the edge and perpendicular to the edge
+        // Measure travel along the edge and across the edge
         let alongAxisMm: Double
         let perpAxisMm: Double
         let travelMm: Double
@@ -261,55 +218,36 @@ final class EdgeGestureEngine {
             travelMm = Double(currentPos.y - current.lastPosition.y) * surfaceSize.height
         }
 
-        // If the finger moves inward toward trackpad center rather than along the edge,
-        // it is a cursor drag or inward motion, not an edge swipe.
-        if abs(perpAxisMm) > abs(alongAxisMm) + 1.5 {
-            disqualifiedTouchIds.insert(touch.identifier)
-            reset()
-            return
-        }
-
         var updated = current
         updated.lastPosition = currentPos
 
-        // 3. Activation gate. Nothing fires, and the pointer is not touched, until
-        // the finger has clearly committed to travelling *along* the edge.
-        //
-        // Two independent conditions, because distance alone is not enough: a
-        // finger crossing the pad diagonally from near an edge racks up plenty of
-        // along-axis travel while obviously steering the cursor. Requiring the
-        // motion to be mostly parallel to the edge as well is what separates the
-        // two, and it is cheap — both numbers are already measured.
+        // While pointer suppression is active, keep the cursor locked at its origin.
+        if isSuppressingPointer, let origin = updated.cursorOrigin {
+            CGWarpMouseCursorPosition(origin)
+        }
+
+        // Activation gate: require travel along the edge before firing action ticks
         if !updated.isSwiping {
-            // Any real inward excursion before committing means cursor work.
-            // Checked in absolute terms so it catches a straight inward push, which
-            // has no along-axis travel for a ratio to bite on.
-            if abs(perpAxisMm) > Self.maxPreArmPerpendicularMm {
-                disqualifiedTouchIds.insert(touch.identifier)
+            // A perpendicular inward movement into the trackpad before committing is cursor motion
+            if abs(perpAxisMm) > 3.0 && abs(perpAxisMm) > 1.5 * abs(alongAxisMm) {
+                nonEdgeTouchIds.insert(touch.identifier)
                 reset()
                 return
             }
 
             let travelledFarEnough = abs(alongAxisMm) >= config.activationTravelMm
-            let travelledStraightEnough =
-                abs(alongAxisMm) >= Self.directionPurityRatio * abs(perpAxisMm)
+            let travelledStraightEnough = abs(alongAxisMm) >= 2.0 * abs(perpAxisMm)
+            let withinPerpTolerance = abs(perpAxisMm) <= 3.5
 
-            guard travelledFarEnough && travelledStraightEnough else {
-                // Not committed yet. Keep watching rather than disqualifying: a slow
-                // or slightly curved start still becomes a clean edge slide, and the
-                // absolute cap above is what rejects genuine cursor motion.
+            guard travelledFarEnough && travelledStraightEnough && withinPerpTolerance else {
                 activeGesture = updated
                 return
             }
 
             updated.isSwiping = true
 
-            // Suppression is already in place from touch-down, so nothing should have
-            // moved. This is a backstop: enabling a tap is not instantaneous, so a
-            // frame or two of native motion can slip through before it bites, and this
-            // puts the cursor back where the finger landed.
             if let origin = updated.cursorOrigin {
-                CursorDriver.shared.warp(to: origin)
+                CGWarpMouseCursorPosition(origin)
             }
 
             if updated.action == .appSwitcher && updated.switcherSession == nil {
@@ -329,8 +267,7 @@ final class EdgeGestureEngine {
             return
         }
 
-        // 4. Continuous actions map travel straight onto output and skip the tick
-        // quantizer entirely — see EdgeAction.isContinuous for why.
+        // Continuous actions map travel straight onto output
         if updated.action.isContinuous {
             feedScroll(travelMm: travelMm)
             activeGesture = updated
@@ -358,39 +295,34 @@ final class EdgeGestureEngine {
 
     // MARK: - Pointer Suppression
 
-    /// Freezes the system cursor for the duration of a committed edge gesture.
-    ///
-    /// Edge controls run on a single contact, so the finger working the slider is
-    /// the same one macOS reads as pointer movement: without this the cursor drifts
-    /// off toward whichever screen edge you are sliding along. For scrolling it also
-    /// decides *where* the scroll lands, since wheel events go to the window under
-    /// the pointer — freezing it keeps the scroll on the window it started over.
-    ///
-    /// `ScrollDriver` and `CursorDriver` stamp their events with
-    /// `CursorDriver.syntheticMarker`, which is what the suppression tap passes
-    /// through, so Glide's own output survives while native motion is swallowed.
-    private func beginPointerSuppression() {
+    private func beginPointerSuppression(at origin: CGPoint? = nil) {
         guard !isSuppressingPointer else { return }
         isSuppressingPointer = true
-        let manager = GestureEngine.shared.inputManager
-        manager?.setPointerSuppression(true, owner: .edgeControls)
-        // Logged with the outcome, not just the request: "asked for suppression" and
-        // "the pointer is actually frozen" are different claims, and only the second
-        // one is what the user sees.
-        AppLogger.debug("[Edge] committed on \(activeEdge?.rawValue ?? "?") — "
-                        + "manager: \(manager == nil ? "MISSING" : "ok"), "
-                        + "tap active: \(manager?.trackPointSuppressionEnabled ?? false)")
+        let lockPos = origin ?? CGEvent(source: nil)?.location
+        if let lockPos {
+            CGWarpMouseCursorPosition(lockPos)
+        }
+        if let manager = GestureEngine.shared.inputManager {
+            if let lockPos {
+                manager.lockedCursorPosition = lockPos
+            }
+            manager.setPointerSuppression(true, owner: .edgeControls)
+        } else {
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(0))
+        }
+        AppLogger.debug("[Edge] pointer suppressed on \(activeEdge?.rawValue ?? "?")")
     }
 
-    /// Hands the pointer back and lets any scroll coast out. Suppression is dropped
-    /// immediately rather than held for the momentum: the finger is already off the
-    /// trackpad by then, so there is no native pointer motion left to swallow.
     private func endPointerSuppression() {
         guard isSuppressingPointer else { return }
         isSuppressingPointer = false
-        GestureEngine.shared.inputManager?.setPointerSuppression(false, owner: .edgeControls)
+        if let manager = GestureEngine.shared.inputManager {
+            manager.setPointerSuppression(false, owner: .edgeControls)
+        } else {
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+        }
         EdgeScrollSession.shared.end(momentum: Settings.shared.edgeControls.scrollMomentum)
-        AppLogger.debug("[Edge] released — pointer returned")
+        AppLogger.debug("[Edge] pointer suppression released")
     }
 
     /// Vertical scroll points for one frame of travel along an edge.
@@ -490,12 +422,27 @@ final class EdgeGestureEngine {
     /// edge's own axis when corner activation is in use.
     private func cornerExclusionMm(for edge: TrackpadPhysicalEdge, depth: Double) -> Double {
         let alongLength = edge.isHorizontal ? surfaceSize.width : surfaceSize.height
-        var exclusion = max(Self.minCornerExclusionMm, depth)
+        var exclusion = min(depth, 8.0)
         if config.trackPointCornerZone > 0 {
             exclusion = max(exclusion, config.trackPointCornerZone * alongLength)
         }
-        // Never eat the whole edge, however the settings are combined.
-        return min(exclusion, alongLength * 0.4)
+        return min(exclusion, alongLength * 0.25)
+    }
+
+    /// Finds the distance from a point to the nearest configured active edge in millimetres.
+    private func minDistanceToAnyActiveEdge(_ point: CGPoint) -> Double {
+        let edgesToCheck: [(TrackpadPhysicalEdge, EdgeAction)] = [
+            (.top, config.topAction),
+            (.bottom, config.bottomAction),
+            (.left, config.leftAction),
+            (.right, config.rightAction)
+        ]
+        var minDist = Double.infinity
+        for (edge, action) in edgesToCheck where action != .none {
+            let dist = distanceToEdgeMm(point, edge: edge)
+            if dist < minDist { minDist = dist }
+        }
+        return minDist
     }
 
     /// Inward distance from `edge`, in millimetres.

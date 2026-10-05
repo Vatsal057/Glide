@@ -65,7 +65,7 @@ struct GlideConfig {
         var bottomEdge: String = "none"
         var leftEdge: String = "brightness"
         var rightEdge: String = "volume"
-        var marginMm: Double = 12.0
+        var marginMm: Double = 18.0
         var activationTravelMm: Double = 4.0
         var scrollSpeed: Double = 26.0
         var invertScroll: Bool = false

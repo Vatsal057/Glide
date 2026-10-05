@@ -452,6 +452,48 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             print("[TEST-EDGE] Pre-commit cursor drift is undone on commit.")
         }
 
+        // 2f. Pre-commit cursor lock & bidirectional scrubbing
+        if let originalCursor = CGEvent(source: nil)?.location {
+            CursorDriver.shared.warp(to: originalCursor)
+            usleep(60_000)
+            let baseLoc = CGEvent(source: nil)?.location ?? originalCursor
+
+            let lockEngine = EdgeGestureEngine(config: EdgeGestureEngine.Configuration(
+                isEnabled: true,
+                topAction: .none, bottomAction: .none, leftAction: .none, rightAction: .volume,
+                marginMm: 12.0,
+                activationTravelMm: 4.0
+            ))
+            let landTouch = GLDTouchPoint(identifier: 48, state: 3, x: 0.99, y: 0.5, vx: 0, vy: 0, size: 1)
+            lockEngine.consume(touch: landTouch, contacts: 1, timestamp: now + 1.15)
+            assert(lockEngine.isSuppressingPointer, "Must suppress pointer immediately on edge touch")
+
+            let preCommitSlide = GLDTouchPoint(identifier: 48, state: 4, x: 0.99, y: 0.52, vx: 0, vy: 0, size: 1)
+            lockEngine.consume(touch: preCommitSlide, contacts: 1, timestamp: now + 1.16)
+            assert(!lockEngine.hasCommittedGesture, "Must not have committed yet")
+            assert(lockEngine.isSuppressingPointer, "Must maintain pointer suppression while trying to trigger")
+
+            usleep(60_000)
+            let midLoc = CGEvent(source: nil)?.location ?? baseLoc
+            let driftPreCommit = hypot(midLoc.x - baseLoc.x, midLoc.y - baseLoc.y)
+            assert(driftPreCommit < 3.0, "Cursor must not move while trying to trigger gesture, drifted \(driftPreCommit)")
+
+            let commitSlide = GLDTouchPoint(identifier: 48, state: 4, x: 0.99, y: 0.56, vx: 0, vy: 0, size: 1)
+            lockEngine.consume(touch: commitSlide, contacts: 1, timestamp: now + 1.17)
+            assert(lockEngine.hasCommittedGesture, "Must be committed")
+            assert(lockEngine.isSuppressingPointer, "Must stay suppressed after commit")
+
+            let scrubBack = GLDTouchPoint(identifier: 48, state: 4, x: 0.985, y: 0.48, vx: 0, vy: 0, size: 1)
+            lockEngine.consume(touch: scrubBack, contacts: 1, timestamp: now + 1.18)
+            assert(lockEngine.hasCommittedGesture, "Must stay committed when scrubbing back across start position")
+            assert(lockEngine.isSuppressingPointer, "Pointer must stay suppressed until gesture finishes")
+
+            lockEngine.consume(touch: nil, contacts: 0, timestamp: now + 1.19)
+            assert(!lockEngine.isSuppressingPointer, "Pointer must be released when gesture finishes")
+            CursorDriver.shared.warp(to: originalCursor)
+            print("[TEST-EDGE] Pre-commit cursor lock and bidirectional scrubbing passed.")
+        }
+
         // 3. Verify App Switcher customization on different edges
         engine.config.topAction = .appSwitcher
         let topEdgePoint = GLDTouchPoint(identifier: 3, state: 3, x: 0.5, y: 0.98, vx: 0, vy: 0, size: 1)
