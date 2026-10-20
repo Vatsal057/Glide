@@ -788,6 +788,17 @@ struct EdgeControlsSettings: Codable, Equatable {
     var bottomEdge: EdgeAction = .none
     var leftEdge: EdgeAction = .brightness
     var rightEdge: EdgeAction = .volume
+
+    var splitTop: Bool = false
+    var splitBottom: Bool = false
+    var splitLeft: Bool = false
+    var splitRight: Bool = false
+
+    var topEdgeSecondary: EdgeAction = .none
+    var bottomEdgeSecondary: EdgeAction = .none
+    var leftEdgeSecondary: EdgeAction = .none
+    var rightEdgeSecondary: EdgeAction = .none
+
     var marginMm: Double = 18.0
 
     /// How far a finger must travel along an edge before the gesture commits.
@@ -821,10 +832,41 @@ struct EdgeControlsSettings: Codable, Equatable {
         return n
     }
 
-    /// Whether any edge is currently assigned to scrolling — drives whether the
+    func isSplit(_ edge: TrackpadPhysicalEdge) -> Bool {
+        switch edge {
+        case .top: return splitTop
+        case .bottom: return splitBottom
+        case .left: return splitLeft
+        case .right: return splitRight
+        }
+    }
+
+    func primaryAction(for edge: TrackpadPhysicalEdge) -> EdgeAction {
+        switch edge {
+        case .top: return topEdge
+        case .bottom: return bottomEdge
+        case .left: return leftEdge
+        case .right: return rightEdge
+        }
+    }
+
+    func secondaryAction(for edge: TrackpadPhysicalEdge) -> EdgeAction {
+        switch edge {
+        case .top: return topEdgeSecondary
+        case .bottom: return bottomEdgeSecondary
+        case .left: return leftEdgeSecondary
+        case .right: return rightEdgeSecondary
+        }
+    }
+
+    /// Whether any edge or half is currently assigned to scrolling — drives whether the
     /// scroll-specific tuning is worth showing.
     var usesScroll: Bool {
-        topEdge == .scroll || bottomEdge == .scroll || leftEdge == .scroll || rightEdge == .scroll
+        topEdge == .scroll || bottomEdge == .scroll || leftEdge == .scroll || rightEdge == .scroll ||
+        (splitTop && topEdgeSecondary == .scroll) ||
+        (splitBottom && bottomEdgeSecondary == .scroll) ||
+        (splitLeft && leftEdgeSecondary == .scroll) ||
+        (splitRight && rightEdgeSecondary == .scroll)
     }
 }
 

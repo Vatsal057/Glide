@@ -86,28 +86,59 @@ struct EdgeControlsTab: View {
     private var edgeAssignmentsCard: some View {
         TuningSection(title: "Edge Actions", icon: "slider.horizontal.below.rectangle") {
             VStack(spacing: 0) {
-                edgeRow(for: .top, action: binding(\.topEdge))
+                edgeSection(
+                    for: .top,
+                    isSplit: binding(\.splitTop),
+                    primaryAction: binding(\.topEdge),
+                    secondaryAction: binding(\.topEdgeSecondary)
+                )
                 Divider().padding(.leading, 36)
-                edgeRow(for: .bottom, action: binding(\.bottomEdge))
+                edgeSection(
+                    for: .bottom,
+                    isSplit: binding(\.splitBottom),
+                    primaryAction: binding(\.bottomEdge),
+                    secondaryAction: binding(\.bottomEdgeSecondary)
+                )
                 Divider().padding(.leading, 36)
-                edgeRow(for: .left, action: binding(\.leftEdge))
+                edgeSection(
+                    for: .left,
+                    isSplit: binding(\.splitLeft),
+                    primaryAction: binding(\.leftEdge),
+                    secondaryAction: binding(\.leftEdgeSecondary)
+                )
                 Divider().padding(.leading, 36)
-                edgeRow(for: .right, action: binding(\.rightEdge))
+                edgeSection(
+                    for: .right,
+                    isSplit: binding(\.splitRight),
+                    primaryAction: binding(\.rightEdge),
+                    secondaryAction: binding(\.rightEdgeSecondary)
+                )
             }
         }
     }
 
-    private func edgeRow(for edge: TrackpadPhysicalEdge, action: Binding<EdgeAction>) -> some View {
+    private func edgeSection(
+        for edge: TrackpadPhysicalEdge,
+        isSplit: Binding<Bool>,
+        primaryAction: Binding<EdgeAction>,
+        secondaryAction: Binding<EdgeAction>
+    ) -> some View {
         let isSelected = selectedEdge == edge
         let isActive = controller.activeEdge == edge
 
-        return HStack(spacing: 12) {
-            Image(systemName: action.wrappedValue.iconName)
-                .foregroundColor(action.wrappedValue == .none ? .secondary : .accentColor)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 24)
+        let firstHalfLabel = edge.isHorizontal ? "Left Half" : "Top Half"
+        let secondHalfLabel = edge.isHorizontal ? "Right Half" : "Bottom Half"
+        let firstHalfIcon = edge.isHorizontal ? "arrow.left.to.line" : "arrow.up.to.line"
+        let secondHalfIcon = edge.isHorizontal ? "arrow.right.to.line" : "arrow.down.to.line"
 
-            VStack(alignment: .leading, spacing: 2) {
+        return VStack(spacing: 8) {
+            // Header Row: Edge icon & name, active badge, and Split segmented control
+            HStack(spacing: 12) {
+                Image(systemName: isSplit.wrappedValue ? "square.split.2x1" : primaryAction.wrappedValue.iconName)
+                    .foregroundColor(primaryAction.wrappedValue == .none && !isSplit.wrappedValue ? .secondary : .accentColor)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 24)
+
                 HStack(spacing: 6) {
                     Text(edge.displayName)
                         .font(.body)
@@ -122,21 +153,66 @@ struct EdgeControlsTab: View {
                             .foregroundColor(.green)
                     }
                 }
-                Text(edge.isHorizontal ? "Slide horizontally (left ⇄ right)" : "Slide vertically (up ⇄ down)")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+
+                Spacer()
+
+                Picker("", selection: isSplit) {
+                    Text("Full Edge").tag(false)
+                    Text("Split Halves").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 170)
             }
 
-            Spacer()
+            if !isSplit.wrappedValue {
+                // Single Full Edge Action Row
+                HStack(spacing: 12) {
+                    Text(edge.isHorizontal ? "Slide horizontally (left ⇄ right)" : "Slide vertically (up ⇄ down)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.leading, 36)
 
-            Picker("", selection: action) {
-                ForEach(EdgeAction.allCases) { item in
-                    Label(item.displayName, systemImage: item.iconName)
-                        .tag(item)
+                    Spacer()
+
+                    actionPicker(selection: primaryAction)
+                }
+            } else {
+                // Split Halves Rows
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: firstHalfIcon)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Text(firstHalfLabel)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.leading, 36)
+
+                        Spacer()
+
+                        actionPicker(selection: primaryAction)
+                    }
+
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: secondHalfIcon)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Text(secondHalfLabel)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.leading, 36)
+
+                        Spacer()
+
+                        actionPicker(selection: secondaryAction)
+                    }
                 }
             }
-            .labelsHidden()
-            .frame(width: 210)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -145,6 +221,17 @@ struct EdgeControlsTab: View {
         .onTapGesture {
             selectedEdge = edge
         }
+    }
+
+    private func actionPicker(selection: Binding<EdgeAction>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(EdgeAction.allCases) { item in
+                Label(item.displayName, systemImage: item.iconName)
+                    .tag(item)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 210)
     }
 
     // MARK: - Tuning Card
@@ -287,9 +374,6 @@ private struct InteractiveEdgeDiagram: View {
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-
             ZStack {
                 // Pad surface background
                 RoundedRectangle(cornerRadius: 16)
@@ -299,17 +383,11 @@ private struct InteractiveEdgeDiagram: View {
                             .stroke(Color.secondary.opacity(0.2), lineWidth: 1.5)
                     )
 
-                // Top Edge Strip
-                edgeStrip(edge: .top, action: settings.topEdge, rect: CGRect(x: 24, y: 4, width: w - 48, height: 26))
-
-                // Bottom Edge Strip
-                edgeStrip(edge: .bottom, action: settings.bottomEdge, rect: CGRect(x: 24, y: h - 30, width: w - 48, height: 26))
-
-                // Left Edge Strip
-                edgeStrip(edge: .left, action: settings.leftEdge, rect: CGRect(x: 4, y: 4, width: 26, height: h - 8))
-
-                // Right Edge Strip
-                edgeStrip(edge: .right, action: settings.rightEdge, rect: CGRect(x: w - 30, y: 4, width: 26, height: h - 8))
+                // Edge Strips
+                edgeStrips(for: .top, in: geo)
+                edgeStrips(for: .bottom, in: geo)
+                edgeStrips(for: .left, in: geo)
+                edgeStrips(for: .right, in: geo)
 
                 // Trackpad center label
                 VStack(spacing: 4) {
@@ -320,6 +398,60 @@ private struct InteractiveEdgeDiagram: View {
                         .font(.caption2)
                         .foregroundColor(.secondary.opacity(0.6))
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func edgeStrips(for edge: TrackpadPhysicalEdge, in geo: GeometryProxy) -> some View {
+        let w = geo.size.width
+        let h = geo.size.height
+        let isSplit = settings.isSplit(edge)
+        let gap: CGFloat = 3
+
+        switch edge {
+        case .top:
+            let totalW = w - 48
+            let y: CGFloat = 4
+            if isSplit {
+                let hw = (totalW - gap) / 2
+                edgeStrip(edge: edge, action: settings.topEdge, rect: CGRect(x: 24, y: y, width: hw, height: 26))
+                edgeStrip(edge: edge, action: settings.topEdgeSecondary, rect: CGRect(x: 24 + hw + gap, y: y, width: hw, height: 26))
+            } else {
+                edgeStrip(edge: edge, action: settings.topEdge, rect: CGRect(x: 24, y: y, width: totalW, height: 26))
+            }
+
+        case .bottom:
+            let totalW = w - 48
+            let y = h - 30
+            if isSplit {
+                let hw = (totalW - gap) / 2
+                edgeStrip(edge: edge, action: settings.bottomEdge, rect: CGRect(x: 24, y: y, width: hw, height: 26))
+                edgeStrip(edge: edge, action: settings.bottomEdgeSecondary, rect: CGRect(x: 24 + hw + gap, y: y, width: hw, height: 26))
+            } else {
+                edgeStrip(edge: edge, action: settings.bottomEdge, rect: CGRect(x: 24, y: y, width: totalW, height: 26))
+            }
+
+        case .left:
+            let totalH = h - 8
+            let x: CGFloat = 4
+            if isSplit {
+                let hh = (totalH - gap) / 2
+                edgeStrip(edge: edge, action: settings.leftEdge, rect: CGRect(x: x, y: 4, width: 26, height: hh))
+                edgeStrip(edge: edge, action: settings.leftEdgeSecondary, rect: CGRect(x: x, y: 4 + hh + gap, width: 26, height: hh))
+            } else {
+                edgeStrip(edge: edge, action: settings.leftEdge, rect: CGRect(x: x, y: 4, width: 26, height: totalH))
+            }
+
+        case .right:
+            let totalH = h - 8
+            let x = w - 30
+            if isSplit {
+                let hh = (totalH - gap) / 2
+                edgeStrip(edge: edge, action: settings.rightEdge, rect: CGRect(x: x, y: 4, width: 26, height: hh))
+                edgeStrip(edge: edge, action: settings.rightEdgeSecondary, rect: CGRect(x: x, y: 4 + hh + gap, width: 26, height: hh))
+            } else {
+                edgeStrip(edge: edge, action: settings.rightEdge, rect: CGRect(x: x, y: 4, width: 26, height: totalH))
             }
         }
     }

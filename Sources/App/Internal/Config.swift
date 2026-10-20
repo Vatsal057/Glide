@@ -65,6 +65,14 @@ struct GlideConfig {
         var bottomEdge: String = "none"
         var leftEdge: String = "brightness"
         var rightEdge: String = "volume"
+        var splitTop: Bool = false
+        var splitBottom: Bool = false
+        var splitLeft: Bool = false
+        var splitRight: Bool = false
+        var topEdgeSecondary: String = "none"
+        var bottomEdgeSecondary: String = "none"
+        var leftEdgeSecondary: String = "none"
+        var rightEdgeSecondary: String = "none"
         var marginMm: Double = 18.0
         var activationTravelMm: Double = 4.0
         var scrollSpeed: Double = 26.0
@@ -250,6 +258,14 @@ extension GlideConfig {
         cfg.edgeControls.bottomEdge = s.edgeControls.bottomEdge.rawValue
         cfg.edgeControls.leftEdge   = s.edgeControls.leftEdge.rawValue
         cfg.edgeControls.rightEdge   = s.edgeControls.rightEdge.rawValue
+        cfg.edgeControls.splitTop    = s.edgeControls.splitTop
+        cfg.edgeControls.splitBottom = s.edgeControls.splitBottom
+        cfg.edgeControls.splitLeft   = s.edgeControls.splitLeft
+        cfg.edgeControls.splitRight  = s.edgeControls.splitRight
+        cfg.edgeControls.topEdgeSecondary = s.edgeControls.topEdgeSecondary.rawValue
+        cfg.edgeControls.bottomEdgeSecondary = s.edgeControls.bottomEdgeSecondary.rawValue
+        cfg.edgeControls.leftEdgeSecondary = s.edgeControls.leftEdgeSecondary.rawValue
+        cfg.edgeControls.rightEdgeSecondary = s.edgeControls.rightEdgeSecondary.rawValue
         cfg.edgeControls.marginMm    = s.edgeControls.marginMm
         cfg.edgeControls.activationTravelMm = s.edgeControls.activationTravelMm
         cfg.edgeControls.scrollSpeed = s.edgeControls.scrollSpeed
@@ -375,6 +391,14 @@ extension GlideConfig {
         e.bottomEdge = EdgeAction(rawValue: edgeControls.bottomEdge) ?? .none
         e.leftEdge   = EdgeAction(rawValue: edgeControls.leftEdge) ?? .brightness
         e.rightEdge  = EdgeAction(rawValue: edgeControls.rightEdge) ?? .volume
+        e.splitTop   = edgeControls.splitTop
+        e.splitBottom = edgeControls.splitBottom
+        e.splitLeft  = edgeControls.splitLeft
+        e.splitRight = edgeControls.splitRight
+        e.topEdgeSecondary = EdgeAction(rawValue: edgeControls.topEdgeSecondary) ?? .none
+        e.bottomEdgeSecondary = EdgeAction(rawValue: edgeControls.bottomEdgeSecondary) ?? .none
+        e.leftEdgeSecondary = EdgeAction(rawValue: edgeControls.leftEdgeSecondary) ?? .none
+        e.rightEdgeSecondary = EdgeAction(rawValue: edgeControls.rightEdgeSecondary) ?? .none
         e.marginMm    = edgeControls.marginMm
         e.activationTravelMm = edgeControls.activationTravelMm
         e.scrollSpeed = edgeControls.scrollSpeed
@@ -649,6 +673,14 @@ enum GlideConfigSerializer {
             "    bottom_edge: \(config.edgeControls.bottomEdge)",
             "    left_edge: \(config.edgeControls.leftEdge)",
             "    right_edge: \(config.edgeControls.rightEdge)",
+            "    split_top: \(config.edgeControls.splitTop ? "true" : "false")",
+            "    split_bottom: \(config.edgeControls.splitBottom ? "true" : "false")",
+            "    split_left: \(config.edgeControls.splitLeft ? "true" : "false")",
+            "    split_right: \(config.edgeControls.splitRight ? "true" : "false")",
+            "    top_edge_secondary: \(config.edgeControls.topEdgeSecondary)",
+            "    bottom_edge_secondary: \(config.edgeControls.bottomEdgeSecondary)",
+            "    left_edge_secondary: \(config.edgeControls.leftEdgeSecondary)",
+            "    right_edge_secondary: \(config.edgeControls.rightEdgeSecondary)",
             "    margin_mm: \(String(format: "%.1f", config.edgeControls.marginMm))",
             "    # Travel along an edge required before a gesture commits. Raise to",
             "    # make accidental triggers less likely.",
@@ -1062,6 +1094,14 @@ enum GlideConfigParser {
             case "bottom_edge": edge.bottomEdge = stringVal(val) ?? edge.bottomEdge
             case "left_edge":   edge.leftEdge   = stringVal(val) ?? edge.leftEdge
             case "right_edge":   edge.rightEdge    = stringVal(val) ?? edge.rightEdge
+            case "split_top":    edge.splitTop     = boolVal(val)   ?? edge.splitTop
+            case "split_bottom": edge.splitBottom  = boolVal(val)   ?? edge.splitBottom
+            case "split_left":   edge.splitLeft    = boolVal(val)   ?? edge.splitLeft
+            case "split_right":  edge.splitRight   = boolVal(val)   ?? edge.splitRight
+            case "top_edge_secondary": edge.topEdgeSecondary = stringVal(val) ?? edge.topEdgeSecondary
+            case "bottom_edge_secondary": edge.bottomEdgeSecondary = stringVal(val) ?? edge.bottomEdgeSecondary
+            case "left_edge_secondary": edge.leftEdgeSecondary = stringVal(val) ?? edge.leftEdgeSecondary
+            case "right_edge_secondary": edge.rightEdgeSecondary = stringVal(val) ?? edge.rightEdgeSecondary
             case "margin_mm":    edge.marginMm     = doubleVal(val) ?? edge.marginMm
             case "activation_travel_mm": edge.activationTravelMm = doubleVal(val) ?? edge.activationTravelMm
             case "scroll_speed": edge.scrollSpeed  = doubleVal(val) ?? edge.scrollSpeed

@@ -56,6 +56,14 @@ final class EdgeGestureEngine {
         var bottomAction: EdgeAction = .none
         var leftAction: EdgeAction = .brightness
         var rightAction: EdgeAction = .volume
+        var splitTop: Bool = false
+        var splitBottom: Bool = false
+        var splitLeft: Bool = false
+        var splitRight: Bool = false
+        var topSecondaryAction: EdgeAction = .none
+        var bottomSecondaryAction: EdgeAction = .none
+        var leftSecondaryAction: EdgeAction = .none
+        var rightSecondaryAction: EdgeAction = .none
         var marginMm: Double = 12.0
         var activationTravelMm: Double = 4.0
 
@@ -382,6 +390,32 @@ final class EdgeGestureEngine {
 
     // MARK: - Geometry & Edge Detection
 
+    /// Returns the action assigned to an edge at a specific point, accounting for half-half splitting.
+    func actionForEdge(_ edge: TrackpadPhysicalEdge, at point: CGPoint) -> EdgeAction {
+        switch edge {
+        case .top:
+            if config.splitTop {
+                return point.x < 0.5 ? config.topAction : config.topSecondaryAction
+            }
+            return config.topAction
+        case .bottom:
+            if config.splitBottom {
+                return point.x < 0.5 ? config.bottomAction : config.bottomSecondaryAction
+            }
+            return config.bottomAction
+        case .left:
+            if config.splitLeft {
+                return point.y >= 0.5 ? config.leftAction : config.leftSecondaryAction
+            }
+            return config.leftAction
+        case .right:
+            if config.splitRight {
+                return point.y >= 0.5 ? config.rightAction : config.rightSecondaryAction
+            }
+            return config.rightAction
+        }
+    }
+
     /// Picks the edge a touch belongs to, or nil if it belongs to none.
     ///
     /// Corners are where the trouble is: with any meaningful margin the four zones
@@ -391,15 +425,11 @@ final class EdgeGestureEngine {
     /// at most one edge can qualify. Picking the nearest is then just a deterministic
     /// tie-break rather than the thing doing the work.
     private func detectEdge(for point: CGPoint, depth: Double) -> (TrackpadPhysicalEdge, EdgeAction)? {
-        let edgesToCheck: [(TrackpadPhysicalEdge, EdgeAction)] = [
-            (.top, config.topAction),
-            (.bottom, config.bottomAction),
-            (.left, config.leftAction),
-            (.right, config.rightAction)
-        ]
+        let edgesToCheck: [TrackpadPhysicalEdge] = [.top, .bottom, .left, .right]
 
         var best: (edge: TrackpadPhysicalEdge, action: EdgeAction, distance: Double)?
-        for (edge, action) in edgesToCheck {
+        for edge in edgesToCheck {
+            let action = actionForEdge(edge, at: point)
             guard action != .none else { continue }
             let distance = distanceToEdgeMm(point, edge: edge)
             guard distance <= depth else { continue }
@@ -431,14 +461,11 @@ final class EdgeGestureEngine {
 
     /// Finds the distance from a point to the nearest configured active edge in millimetres.
     private func minDistanceToAnyActiveEdge(_ point: CGPoint) -> Double {
-        let edgesToCheck: [(TrackpadPhysicalEdge, EdgeAction)] = [
-            (.top, config.topAction),
-            (.bottom, config.bottomAction),
-            (.left, config.leftAction),
-            (.right, config.rightAction)
-        ]
+        let edgesToCheck: [TrackpadPhysicalEdge] = [.top, .bottom, .left, .right]
         var minDist = Double.infinity
-        for (edge, action) in edgesToCheck where action != .none {
+        for edge in edgesToCheck {
+            let action = actionForEdge(edge, at: point)
+            guard action != .none else { continue }
             let dist = distanceToEdgeMm(point, edge: edge)
             if dist < minDist { minDist = dist }
         }

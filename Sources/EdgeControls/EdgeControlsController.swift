@@ -17,13 +17,26 @@ final class EdgeControlsController: ObservableObject {
     @Published var bottomEdge: EdgeAction = .none
     @Published var leftEdge: EdgeAction = .brightness
     @Published var rightEdge: EdgeAction = .volume
+    @Published var splitTop: Bool = false
+    @Published var splitBottom: Bool = false
+    @Published var splitLeft: Bool = false
+    @Published var splitRight: Bool = false
+    @Published var topEdgeSecondary: EdgeAction = .none
+    @Published var bottomEdgeSecondary: EdgeAction = .none
+    @Published var leftEdgeSecondary: EdgeAction = .none
+    @Published var rightEdgeSecondary: EdgeAction = .none
     @Published var marginMm: Double = 18.0
     @Published var activeEdge: TrackpadPhysicalEdge?
 
     private let engine = EdgeGestureEngine()
 
     var hasActiveEdgeControls: Bool {
-        isEnabled && (topEdge != .none || bottomEdge != .none || leftEdge != .none || rightEdge != .none)
+        guard isEnabled else { return false }
+        return topEdge != .none || bottomEdge != .none || leftEdge != .none || rightEdge != .none ||
+            (splitTop && topEdgeSecondary != .none) ||
+            (splitBottom && bottomEdgeSecondary != .none) ||
+            (splitLeft && leftEdgeSecondary != .none) ||
+            (splitRight && rightEdgeSecondary != .none)
     }
 
     private init() {
@@ -39,6 +52,14 @@ final class EdgeControlsController: ObservableObject {
         self.bottomEdge = settings.bottomEdge
         self.leftEdge   = settings.leftEdge
         self.rightEdge  = settings.rightEdge
+        self.splitTop   = settings.splitTop
+        self.splitBottom = settings.splitBottom
+        self.splitLeft  = settings.splitLeft
+        self.splitRight = settings.splitRight
+        self.topEdgeSecondary = settings.topEdgeSecondary
+        self.bottomEdgeSecondary = settings.bottomEdgeSecondary
+        self.leftEdgeSecondary = settings.leftEdgeSecondary
+        self.rightEdgeSecondary = settings.rightEdgeSecondary
         self.marginMm   = settings.marginMm
 
         engine.config = EdgeGestureEngine.Configuration(
@@ -47,18 +68,31 @@ final class EdgeControlsController: ObservableObject {
             bottomAction: settings.bottomEdge,
             leftAction: settings.leftEdge,
             rightAction: settings.rightEdge,
+            splitTop: settings.splitTop,
+            splitBottom: settings.splitBottom,
+            splitLeft: settings.splitLeft,
+            splitRight: settings.splitRight,
+            topSecondaryAction: settings.topEdgeSecondary,
+            bottomSecondaryAction: settings.bottomEdgeSecondary,
+            leftSecondaryAction: settings.leftEdgeSecondary,
+            rightSecondaryAction: settings.rightEdgeSecondary,
             marginMm: settings.marginMm,
             activationTravelMm: settings.activationTravelMm,
             trackPointCornerZone: Self.trackPointCornerZone()
         )
 
+        let topActive = settings.topEdge != .none || (settings.splitTop && settings.topEdgeSecondary != .none)
+        let bottomActive = settings.bottomEdge != .none || (settings.splitBottom && settings.bottomEdgeSecondary != .none)
+        let leftActive = settings.leftEdge != .none || (settings.splitLeft && settings.leftEdgeSecondary != .none)
+        let rightActive = settings.rightEdge != .none || (settings.splitRight && settings.rightEdgeSecondary != .none)
+
         TouchTracker.updateEdgeControlsCache(
             enabled: hasActiveEdgeControls,
             marginMm: settings.marginMm,
-            activeEdges: (top: settings.topEdge != .none,
-                         bottom: settings.bottomEdge != .none,
-                         left: settings.leftEdge != .none,
-                         right: settings.rightEdge != .none))
+            activeEdges: (top: topActive,
+                         bottom: bottomActive,
+                         left: leftActive,
+                         right: rightActive))
         MultitouchBridge.shared.updateMinimumContactCount()
         refreshSurfaceSize()
 
@@ -87,6 +121,14 @@ final class EdgeControlsController: ObservableObject {
         settings.bottomEdge = bottomEdge
         settings.leftEdge   = leftEdge
         settings.rightEdge  = rightEdge
+        settings.splitTop   = splitTop
+        settings.splitBottom = splitBottom
+        settings.splitLeft  = splitLeft
+        settings.splitRight = splitRight
+        settings.topEdgeSecondary = topEdgeSecondary
+        settings.bottomEdgeSecondary = bottomEdgeSecondary
+        settings.leftEdgeSecondary = leftEdgeSecondary
+        settings.rightEdgeSecondary = rightEdgeSecondary
         settings.marginMm   = marginMm
         Settings.shared.edgeControls = settings
 
@@ -96,18 +138,31 @@ final class EdgeControlsController: ObservableObject {
             bottomAction: bottomEdge,
             leftAction: leftEdge,
             rightAction: rightEdge,
+            splitTop: splitTop,
+            splitBottom: splitBottom,
+            splitLeft: splitLeft,
+            splitRight: splitRight,
+            topSecondaryAction: topEdgeSecondary,
+            bottomSecondaryAction: bottomEdgeSecondary,
+            leftSecondaryAction: leftEdgeSecondary,
+            rightSecondaryAction: rightEdgeSecondary,
             marginMm: marginMm,
             activationTravelMm: Settings.shared.edgeControls.activationTravelMm,
             trackPointCornerZone: Self.trackPointCornerZone()
         )
 
+        let topActive = topEdge != .none || (splitTop && topEdgeSecondary != .none)
+        let bottomActive = bottomEdge != .none || (splitBottom && bottomEdgeSecondary != .none)
+        let leftActive = leftEdge != .none || (splitLeft && leftEdgeSecondary != .none)
+        let rightActive = rightEdge != .none || (splitRight && rightEdgeSecondary != .none)
+
         TouchTracker.updateEdgeControlsCache(
             enabled: hasActiveEdgeControls,
             marginMm: marginMm,
-            activeEdges: (top: topEdge != .none,
-                         bottom: bottomEdge != .none,
-                         left: leftEdge != .none,
-                         right: rightEdge != .none))
+            activeEdges: (top: topActive,
+                         bottom: bottomActive,
+                         left: leftActive,
+                         right: rightActive))
         MultitouchBridge.shared.updateMinimumContactCount()
     }
 

@@ -705,6 +705,83 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         assert(!EdgeControlsSettings().usesScroll, "Default settings assign no scroll edge")
         print("[TEST-EDGE] Scroll speed clamping passed.")
 
+        // 10. Verify Split Edge (Half-Half) configuration, YAML serialization, and detection
+        var splitConfig = GlideConfig()
+        splitConfig.edgeControls.enabled = true
+        splitConfig.edgeControls.rightEdge = "volume"
+        splitConfig.edgeControls.splitRight = true
+        splitConfig.edgeControls.rightEdgeSecondary = "brightness"
+        splitConfig.edgeControls.topEdge = "app_switcher"
+        splitConfig.edgeControls.splitTop = true
+        splitConfig.edgeControls.topEdgeSecondary = "scroll"
+
+        let splitYaml = GlideConfigSerializer.serialize(splitConfig)
+        guard let parsedSplit = GlideConfigParser.parse(yaml: splitYaml) else {
+            fatalError("Failed to parse YAML with split edge controls")
+        }
+        assert(parsedSplit.edgeControls.splitRight == true, "split_right must round-trip")
+        assert(parsedSplit.edgeControls.rightEdgeSecondary == "brightness", "right_edge_secondary must round-trip")
+        assert(parsedSplit.edgeControls.splitTop == true, "split_top must round-trip")
+        assert(parsedSplit.edgeControls.topEdgeSecondary == "scroll", "top_edge_secondary must round-trip")
+
+        let splitSettings = parsedSplit.toEdgeControls()
+        assert(splitSettings.isSplit(.right), "isSplit(.right) must be true")
+        assert(splitSettings.primaryAction(for: .right) == .volume)
+        assert(splitSettings.secondaryAction(for: .right) == .brightness)
+        assert(splitSettings.isSplit(.top), "isSplit(.top) must be true")
+        assert(splitSettings.primaryAction(for: .top) == .appSwitcher)
+        assert(splitSettings.secondaryAction(for: .top) == .scroll)
+        assert(splitSettings.usesScroll, "usesScroll must be true due to split top secondary action")
+        print("[TEST-EDGE] Split Edge YAML roundtrip and settings mapping passed.")
+
+        // Test split edge detection in EdgeGestureEngine:
+        let splitEngine = EdgeGestureEngine(config: EdgeGestureEngine.Configuration(
+            isEnabled: true,
+            topAction: .appSwitcher,
+            bottomAction: .none,
+            leftAction: .none,
+            rightAction: .volume,
+            splitTop: true,
+            splitBottom: false,
+            splitLeft: false,
+            splitRight: true,
+            topSecondaryAction: .scroll,
+            bottomSecondaryAction: .none,
+            leftSecondaryAction: .none,
+            rightSecondaryAction: .brightness,
+            marginMm: 12.0,
+            activationTravelMm: 4.0
+        ))
+
+        // Right edge top half: normalized y = 0.8 (>= 0.5) must trigger primary action (.volume)
+        let rightTopHalf = GLDTouchPoint(identifier: 80, state: 3, x: 0.99, y: 0.8, vx: 0, vy: 0, size: 1)
+        splitEngine.consume(touch: rightTopHalf, contacts: 1, timestamp: now + 2.0)
+        assert(splitEngine.activeEdge == .right, "Right top-half must detect .right")
+        assert(splitEngine.actionForEdge(.right, at: CGPoint(x: 0.99, y: 0.8)) == .volume, "Right top-half action must be .volume")
+        splitEngine.consume(touch: nil, contacts: 0, timestamp: now + 2.01)
+
+        // Right edge bottom half: normalized y = 0.2 (< 0.5) must trigger secondary action (.brightness)
+        let rightBottomHalf = GLDTouchPoint(identifier: 81, state: 3, x: 0.99, y: 0.2, vx: 0, vy: 0, size: 1)
+        splitEngine.consume(touch: rightBottomHalf, contacts: 1, timestamp: now + 2.02)
+        assert(splitEngine.activeEdge == .right, "Right bottom-half must detect .right")
+        assert(splitEngine.actionForEdge(.right, at: CGPoint(x: 0.99, y: 0.2)) == .brightness, "Right bottom-half action must be .brightness")
+        splitEngine.consume(touch: nil, contacts: 0, timestamp: now + 2.03)
+
+        // Top edge left half: normalized x = 0.25 (< 0.5) must trigger primary action (.appSwitcher)
+        let topLeftHalf = GLDTouchPoint(identifier: 82, state: 3, x: 0.25, y: 0.99, vx: 0, vy: 0, size: 1)
+        splitEngine.consume(touch: topLeftHalf, contacts: 1, timestamp: now + 2.04)
+        assert(splitEngine.activeEdge == .top, "Top left-half must detect .top")
+        assert(splitEngine.actionForEdge(.top, at: CGPoint(x: 0.25, y: 0.99)) == .appSwitcher, "Top left-half action must be .appSwitcher")
+        splitEngine.consume(touch: nil, contacts: 0, timestamp: now + 2.05)
+
+        // Top edge right half: normalized x = 0.75 (>= 0.5) must trigger secondary action (.scroll)
+        let topRightHalf = GLDTouchPoint(identifier: 83, state: 3, x: 0.75, y: 0.99, vx: 0, vy: 0, size: 1)
+        splitEngine.consume(touch: topRightHalf, contacts: 1, timestamp: now + 2.06)
+        assert(splitEngine.activeEdge == .top, "Top right-half must detect .top")
+        assert(splitEngine.actionForEdge(.top, at: CGPoint(x: 0.75, y: 0.99)) == .scroll, "Top right-half action must be .scroll")
+        splitEngine.consume(touch: nil, contacts: 0, timestamp: now + 2.07)
+        print("[TEST-EDGE] Split Edge half-half touch detection passed.")
+
         print("[TEST-EDGE] ✅ Trackpad Edge Controls verification PASSED.")
     }
 }
