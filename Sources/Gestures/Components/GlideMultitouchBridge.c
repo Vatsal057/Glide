@@ -4,6 +4,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <string.h>
 
 typedef void *MTDeviceRef;
 
@@ -64,6 +65,86 @@ static MTDeviceStopFunction stop_device = NULL;
 static MTDeviceReleaseFunction release_device = NULL;
 static MTDeviceIsRunningFunction device_is_running = NULL;
 static MTDeviceGetSurfaceDimensionsFunction get_surface_dimensions = NULL;
+
+typedef void (*MTButtonCallback)(MTDeviceRef, int32_t, double);
+typedef void (*MTRegisterButtonStateCallbackFunction)(MTDeviceRef, MTButtonCallback);
+typedef void (*MTUnregisterButtonStateCallbackFunction)(MTDeviceRef, MTButtonCallback);
+
+static MTRegisterButtonStateCallbackFunction register_button_callback = NULL;
+static MTUnregisterButtonStateCallbackFunction unregister_button_callback = NULL;
+static GLDTButtonStateCallback client_button_callback = NULL;
+static void *client_button_context = NULL;
+static volatile int32_t last_button_state = 0;
+
+typedef bool (*MTDeviceSupportsForceFunction)(MTDeviceRef);
+typedef bool (*MTDeviceGetSystemForceResponseEnabledFunction)(MTDeviceRef);
+typedef void (*MTDeviceSetSystemForceResponseEnabledFunction)(MTDeviceRef, bool);
+typedef void *(*MTDeviceGetMTActuatorFunction)(MTDeviceRef);
+typedef bool (*MTActuatorGetSystemActuationsEnabledFunction)(void *);
+typedef void (*MTActuatorSetSystemActuationsEnabledFunction)(void *, bool);
+
+typedef CFMutableArrayRef (*MTDeviceCreateListFunction)(void);
+static MTDeviceCreateListFunction create_device_list_fn = NULL;
+
+#define MAX_TRACKPAD_DEVICES 8
+static MTDeviceRef tracked_devices[MAX_TRACKPAD_DEVICES];
+static void *tracked_actuators[MAX_TRACKPAD_DEVICES];
+static int tracked_device_count = 0;
+
+static MTDeviceSupportsForceFunction supports_force_fn = NULL;
+static MTDeviceGetSystemForceResponseEnabledFunction get_force_response_fn = NULL;
+static MTDeviceSetSystemForceResponseEnabledFunction set_force_response_fn = NULL;
+static MTDeviceGetMTActuatorFunction get_actuator_fn = NULL;
+static MTActuatorGetSystemActuationsEnabledFunction get_actuations_enabled_fn = NULL;
+static MTActuatorSetSystemActuationsEnabledFunction set_actuations_enabled_fn = NULL;
+static bool desired_system_response_enabled = true;
+
+static volatile bool hardware_silenced_for_gesture = false;
+static volatile int32_t current_active_contacts = 0;
+
+static void apply_hardware_system_response(bool enabled) {
+    pthread_mutex_lock(&state_lock);
+    int count = tracked_device_count;
+    MTDeviceRef devs[MAX_TRACKPAD_DEVICES];
+    void *acts[MAX_TRACKPAD_DEVICES];
+    for (int i = 0; i < count; i++) {
+        devs[i] = tracked_devices[i];
+        acts[i] = tracked_actuators[i];
+    }
+    pthread_mutex_unlock(&state_lock);
+
+    for (int i = 0; i < count; i++) {
+        MTDeviceRef dev = devs[i];
+        if (dev != NULL && supports_force_fn && set_force_response_fn && supports_force_fn(dev)) {
+            set_force_response_fn(dev, enabled);
+        }
+        void *actuator = acts[i];
+        if (actuator != NULL && set_actuations_enabled_fn) {
+            set_actuations_enabled_fn(actuator, enabled);
+        }
+    }
+}
+
+static void internal_button_state_callback(MTDeviceRef cb_device, int32_t buttonState, double timestamp) {
+    (void)cb_device;
+    pthread_mutex_lock(&state_lock);
+    last_button_state = buttonState;
+    GLDTButtonStateCallback cb = client_button_callback;
+    void *ctx = client_button_context;
+    pthread_mutex_unlock(&state_lock);
+
+    if (buttonState == 0 && current_active_contacts < 3) {
+        if (hardware_silenced_for_gesture && desired_system_response_enabled) {
+            hardware_silenced_for_gesture = false;
+            apply_hardware_system_response(true);
+        }
+    }
+
+    if (cb != NULL) {
+        cb(buttonState, timestamp, ctx);
+    }
+}
+
 static bool forwarding_gesture = false;
 static double last_forwarded_timestamp = 0;
 static int32_t last_forwarded_active_count = 0;
@@ -71,10 +152,12 @@ static int32_t last_forwarded_identifiers[32];
 static float last_forwarded_x[32];
 static float last_forwarded_y[32];
 static GLDTStatus last_start_status = GLDTStatusStartFailed;
+
 // Gesture rules all need 3+ contacts, so that is the default floor and sparser
 // frames never reach Swift. GLDTSetMinimumContactCount lowers it for features
 // that read fewer fingers (the corner TrackPoint).
 static int32_t minimum_contact_count = 3;
+
 
 // MultitouchSupport can deliver substantially faster than the app can display or act on.
 // A 60 Hz ceiling preserves one update per display frame and prevents raw input from
@@ -157,15 +240,35 @@ static int contact_frame_callback(
     }
 
     int32_t active_count = 0;
+    int32_t touch_contact_count = 0;
     int32_t active_identifiers[32];
     float active_x[32];
     float active_y[32];
     for (int32_t index = 0; index < count; index++) {
-        if (touches[index].state == 3 || touches[index].state == 4) {
+        int32_t st = touches[index].state;
+        if (st >= 1 && st <= 4) {
+            touch_contact_count++;
+        }
+        if (st == 3 || st == 4) {
             active_identifiers[active_count] = touches[index].identifier;
             active_x[active_count] = touches[index].normalized.position.x;
             active_y[active_count] = touches[index].normalized.position.y;
             active_count++;
+        }
+    }
+
+    current_active_contacts = touch_contact_count;
+    if (touch_contact_count >= 3) {
+        if (!hardware_silenced_for_gesture) {
+            hardware_silenced_for_gesture = true;
+            apply_hardware_system_response(false);
+        }
+    } else if (touch_contact_count < 3 && last_button_state == 0) {
+        if (hardware_silenced_for_gesture && desired_system_response_enabled) {
+            hardware_silenced_for_gesture = false;
+            apply_hardware_system_response(true);
+        } else if (hardware_silenced_for_gesture) {
+            hardware_silenced_for_gesture = false;
         }
     }
 
@@ -358,6 +461,19 @@ bool GLDTStart(GLDTFrameCallback callback, void *context) {
     MTDeviceGetSurfaceDimensionsFunction resolved_dimensions = NULL;
     resolve_symbol(handle, "MTDeviceGetSensorSurfaceDimensions", (void **)&resolved_dimensions);
 
+    // Optional force response & actuator symbols
+    resolve_symbol(handle, "MTDeviceCreateList", (void **)&create_device_list_fn);
+    resolve_symbol(handle, "MTDeviceSupportsForce", (void **)&supports_force_fn);
+    resolve_symbol(handle, "MTDeviceGetSystemForceResponseEnabled", (void **)&get_force_response_fn);
+    resolve_symbol(handle, "MTDeviceSetSystemForceResponseEnabled", (void **)&set_force_response_fn);
+    resolve_symbol(handle, "MTDeviceGetMTActuator", (void **)&get_actuator_fn);
+    resolve_symbol(handle, "MTActuatorGetSystemActuationsEnabled", (void **)&get_actuations_enabled_fn);
+    resolve_symbol(handle, "MTActuatorSetSystemActuationsEnabled", (void **)&set_actuations_enabled_fn);
+
+    // Optional hardware button state callback symbols
+    resolve_symbol(handle, "MTRegisterButtonStateCallback", (void **)&register_button_callback);
+    resolve_symbol(handle, "MTUnregisterButtonStateCallback", (void **)&unregister_button_callback);
+
     if (!resolved) {
         if (opened_here) dlclose(handle);
         pthread_mutex_lock(&state_lock);
@@ -389,12 +505,62 @@ bool GLDTStart(GLDTFrameCallback callback, void *context) {
     device_is_running = resolved_is_running;
     get_surface_dimensions = resolved_dimensions;
     last_start_status = GLDTStatusAvailable;
+    bool target_response = desired_system_response_enabled;
+
+    // Track default device and any devices in MTDeviceCreateList()
+    for (int i = 0; i < tracked_device_count; i++) {
+        if (tracked_devices[i] != NULL && tracked_devices[i] != device) {
+            CFRelease(tracked_devices[i]);
+        }
+        tracked_devices[i] = NULL;
+        tracked_actuators[i] = NULL;
+    }
+    tracked_device_count = 0;
+
+    tracked_devices[tracked_device_count] = created_device;
+    tracked_actuators[tracked_device_count] = get_actuator_fn ? get_actuator_fn(created_device) : NULL;
+    tracked_device_count++;
+
+    if (create_device_list_fn != NULL) {
+        CFMutableArrayRef list = create_device_list_fn();
+        if (list != NULL) {
+            CFIndex list_count = CFArrayGetCount(list);
+            for (CFIndex i = 0; i < list_count && tracked_device_count < MAX_TRACKPAD_DEVICES; i++) {
+                MTDeviceRef dev = (MTDeviceRef)CFArrayGetValueAtIndex(list, i);
+                if (dev == NULL) continue;
+                bool already_tracked = false;
+                for (int j = 0; j < tracked_device_count; j++) {
+                    if (tracked_devices[j] == dev) {
+                        already_tracked = true;
+                        break;
+                    }
+                }
+                if (!already_tracked) {
+                    CFRetain(dev);
+                    tracked_devices[tracked_device_count] = dev;
+                    tracked_actuators[tracked_device_count] = get_actuator_fn ? get_actuator_fn(dev) : NULL;
+                    tracked_device_count++;
+                }
+            }
+            CFRelease(list);
+        }
+    }
     pthread_mutex_unlock(&state_lock);
 
     register_callback(created_device, contact_frame_callback);
+    if (register_button_callback != NULL) {
+        register_button_callback(created_device, internal_button_state_callback);
+    }
     start_device(created_device, 0);
+
+    apply_hardware_system_response(target_response);
+    hardware_silenced_for_gesture = false;
+    current_active_contacts = 0;
     return true;
 }
+
+
+
 
 bool GLDTGetSurfaceDimensions(double *width_mm, double *height_mm) {
     if (width_mm == NULL || height_mm == NULL) return false;
@@ -440,13 +606,33 @@ void GLDTStop(void) {
         if (current_unregister != NULL) {
             current_unregister(current_device, contact_frame_callback);
         }
+        if (unregister_button_callback != NULL) {
+            unregister_button_callback(current_device, internal_button_state_callback);
+        }
         if (current_stop != NULL) {
             current_stop(current_device);
         }
+        // Restore system force response and actuations on exit
+        if (hardware_silenced_for_gesture || !desired_system_response_enabled) {
+            apply_hardware_system_response(true);
+        }
+        hardware_silenced_for_gesture = false;
+        current_active_contacts = 0;
         if (current_release != NULL) {
             current_release(current_device);
         }
     }
+
+    pthread_mutex_lock(&state_lock);
+    for (int i = 0; i < tracked_device_count; i++) {
+        if (tracked_devices[i] != NULL && tracked_devices[i] != current_device) {
+            CFRelease(tracked_devices[i]);
+        }
+        tracked_devices[i] = NULL;
+        tracked_actuators[i] = NULL;
+    }
+    tracked_device_count = 0;
+    pthread_mutex_unlock(&state_lock);
 
     // `framework_handle` is deliberately kept, and dlclose is deliberately not
     // called. MTUnregisterContactFrameCallback gives no guarantee that an
@@ -456,3 +642,131 @@ void GLDTStop(void) {
     // that window is hit routinely. A retained handle costs one mapping for the
     // life of the process; GLDTStart reuses it on the next start.
 }
+
+void GLDTSetButtonStateCallback(GLDTButtonStateCallback callback, void *context) {
+    pthread_mutex_lock(&state_lock);
+    client_button_callback = callback;
+    client_button_context = context;
+    pthread_mutex_unlock(&state_lock);
+}
+
+int32_t GLDTGetLastButtonState(void) {
+    return last_button_state;
+}
+
+
+bool GLDTSetSystemResponseEnabled(bool enabled) {
+    pthread_mutex_lock(&state_lock);
+    desired_system_response_enabled = enabled;
+    pthread_mutex_unlock(&state_lock);
+
+    apply_hardware_system_response(enabled);
+    return true;
+}
+
+bool GLDTGetSystemResponseEnabled(void) {
+    pthread_mutex_lock(&state_lock);
+    bool desired = desired_system_response_enabled;
+    int count = tracked_device_count;
+    void *first_actuator = count > 0 ? tracked_actuators[0] : NULL;
+    MTDeviceRef first_dev = count > 0 ? tracked_devices[0] : NULL;
+    pthread_mutex_unlock(&state_lock);
+
+    if (first_actuator != NULL && get_actuations_enabled_fn != NULL) {
+        return get_actuations_enabled_fn(first_actuator);
+    }
+    if (first_dev != NULL && get_force_response_fn != NULL) {
+        return get_force_response_fn(first_dev);
+    }
+    return desired;
+}
+
+void GLDTSimulateTouchStatesForTest(const int32_t *states, int32_t count, int32_t buttonState) {
+    MTTouch touches[32];
+    if (count > 32) count = 32;
+    for (int32_t i = 0; i < count; i++) {
+        memset(&touches[i], 0, sizeof(MTTouch));
+        touches[i].identifier = i + 1;
+        touches[i].state = states[i];
+        touches[i].normalized.position.x = 0.3f + 0.1f * (float)i;
+        touches[i].normalized.position.y = 0.5f;
+        touches[i].size = 1.0f;
+    }
+    pthread_mutex_lock(&state_lock);
+    last_button_state = buttonState;
+    pthread_mutex_unlock(&state_lock);
+    contact_frame_callback(device, touches, count, 100.0, 1);
+}
+
+
+
+// ─────────────────────────────────────────────
+// MARK: - IOKit Event Status Driver Control
+// ─────────────────────────────────────────────
+
+#include <IOKit/IOKitLib.h>
+
+typedef io_connect_t (*NXOpenEventStatusFn)(void);
+typedef void (*NXCloseEventStatusFn)(io_connect_t);
+
+static io_connect_t g_evs_handle = 0;
+static pthread_mutex_t g_evs_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static io_connect_t get_evs_handle(void) {
+    pthread_mutex_lock(&g_evs_lock);
+    if (!g_evs_handle) {
+        NXOpenEventStatusFn open_fn = (NXOpenEventStatusFn)dlsym(RTLD_DEFAULT, "NXOpenEventStatus");
+        if (open_fn) {
+            g_evs_handle = open_fn();
+        }
+    }
+    io_connect_t h = g_evs_handle;
+    pthread_mutex_unlock(&g_evs_lock);
+    return h;
+}
+
+bool GLDTSetSystemGestureProperties(CFDictionaryRef properties) {
+    if (!properties) return false;
+    io_connect_t handle = get_evs_handle();
+    if (!handle) return false;
+    kern_return_t kr = IOConnectSetCFProperties(handle, properties);
+    if (kr != KERN_SUCCESS) {
+        pthread_mutex_lock(&g_evs_lock);
+        NXCloseEventStatusFn close_fn = (NXCloseEventStatusFn)dlsym(RTLD_DEFAULT, "NXCloseEventStatus");
+        if (close_fn && g_evs_handle) {
+            close_fn(g_evs_handle);
+        }
+        NXOpenEventStatusFn open_fn = (NXOpenEventStatusFn)dlsym(RTLD_DEFAULT, "NXOpenEventStatus");
+        g_evs_handle = open_fn ? open_fn() : 0;
+        handle = g_evs_handle;
+        pthread_mutex_unlock(&g_evs_lock);
+        if (handle) {
+            kr = IOConnectSetCFProperties(handle, properties);
+        }
+    }
+    return kr == KERN_SUCCESS;
+}
+
+bool GLDTSetSystemGestureProperty(const char *key, int value) {
+    if (!key) return false;
+    CFStringRef cfKey = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+    if (!cfKey) return false;
+    CFNumberRef cfVal = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
+    if (!cfVal) {
+        CFRelease(cfKey);
+        return false;
+    }
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!dict) {
+        CFRelease(cfVal);
+        CFRelease(cfKey);
+        return false;
+    }
+    CFDictionarySetValue(dict, cfKey, cfVal);
+    bool ok = GLDTSetSystemGestureProperties(dict);
+    CFRelease(dict);
+    CFRelease(cfVal);
+    CFRelease(cfKey);
+    return ok;
+}
+

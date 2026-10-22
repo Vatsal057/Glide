@@ -18,6 +18,11 @@ final class ActionExecutor {
                  advancedKeyboard: [KeyboardInputStep] = [],
                  shortcutName: String? = nil, script: String? = nil) {
         AppLogger.debug("[Action] \(action.rawValue)")
+        if GestureInputManager.isSecureInputActive {
+            AppLogger.debug("[ActionExecutor] Secure input active (PID \(GestureInputManager.currentSecureInputPID() ?? 0)) — bypassing action execution")
+            return
+        }
+        GestureEngine.shared.inputManager?.blockMomentumScroll()
         switch action {
 
         // App lifecycle

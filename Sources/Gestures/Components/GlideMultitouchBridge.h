@@ -21,6 +21,16 @@ typedef void (*GLDTFrameCallback)(
     void *context
 );
 
+typedef void (*GLDTButtonStateCallback)(
+    int32_t buttonState,
+    double timestamp,
+    void *context
+);
+
+void GLDTSetButtonStateCallback(GLDTButtonStateCallback callback, void *context);
+int32_t GLDTGetLastButtonState(void);
+
+
 typedef int32_t GLDTStatus;
 enum {
     GLDTStatusAvailable = 0,
@@ -60,4 +70,22 @@ void GLDTSetMinimumContactCount(int32_t count);
 /// whose trackpad differs — the setting silently means something else.
 bool GLDTGetSurfaceDimensions(double *width_mm, double *height_mm);
 
+#include <CoreFoundation/CoreFoundation.h>
+
+/// Sets macOS system gesture properties directly in the kernel event status driver
+/// via NXOpenEventStatus / IOConnectSetCFProperties. This takes effect immediately
+/// without requiring a Dock restart or user logout.
+bool GLDTSetSystemGestureProperties(CFDictionaryRef properties);
+bool GLDTSetSystemGestureProperty(const char *key, int value);
+
+/// Controls hardware force response (pressure threshold) and Taptic system actuations.
+/// Disabling silences the native physical click sound/vibration so Glide can deliver
+/// clean synthesized haptics without hardware double-crunch.
+bool GLDTSetSystemResponseEnabled(bool enabled);
+bool GLDTGetSystemResponseEnabled(void);
+void GLDTSimulateTouchStatesForTest(const int32_t *states, int32_t count, int32_t buttonState);
+
 #endif
+
+
+

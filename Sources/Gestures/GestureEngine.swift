@@ -56,6 +56,7 @@ final class GestureEngine {
 
     // MARK: - Observable state
     private(set) var currentPhaseName: String = "Idle"
+    private var appNapActivity: NSObjectProtocol? = nil
     private(set) var currentFingerCount: Int = 0
     private(set) var isReciprocalActive: Bool = false
     private(set) var currentCentroidX: Float = 0.5
@@ -99,6 +100,12 @@ final class GestureEngine {
         AppSwitcherState.shared.startMRUTracking()
 
         isRunning = true
+        if appNapActivity == nil {
+            appNapActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "Glide Realtime Gesture Engine"
+            )
+        }
         updateObservableState()
         AppLogger.debug("[Engine] Started")
     }
@@ -131,6 +138,10 @@ final class GestureEngine {
         pendingClickTimeout?.cancel(); pendingClickTimeout = nil; pendingClick = nil
         cancelHoldTimer()
         isRunning = false
+        if let activity = appNapActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            appNapActivity = nil
+        }
         AppSwitcherState.shared.stopMRUTracking()
         updateObservableState()
         AppLogger.debug("[Engine] Stopped")

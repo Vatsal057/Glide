@@ -162,8 +162,9 @@ enum SystemActions {
         runProcess("/usr/bin/osascript", ["-e", source], label: "AppleScript")
     }
 
-    /// Fire-and-forget: user-configured scripts must never block the gesture pipeline.
-    private static func runProcess(_ path: String, _ arguments: [String], label: String) {
+    /// Fire-and-forget with hard timeout: user-configured scripts must never block the gesture pipeline
+    /// or leak hung background processes.
+    private static func runProcess(_ path: String, _ arguments: [String], label: String, timeout: TimeInterval = 5.0) {
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -172,6 +173,18 @@ enum SystemActions {
             process.standardError = FileHandle.nullDevice
             do {
                 try process.run()
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .background))
+                timer.schedule(deadline: DispatchTime.now() + timeout)
+                timer.setEventHandler {
+                    if process.isRunning {
+                        AppLogger.debug("[Action] \(label) timed out after \(timeout)s — terminating")
+                        process.terminate()
+                    }
+                    timer.cancel()
+                }
+                timer.resume()
+                process.waitUntilExit()
+                timer.cancel()
             } catch {
                 AppLogger.debug("[Action] \(label) failed to launch: \(error.localizedDescription)")
             }

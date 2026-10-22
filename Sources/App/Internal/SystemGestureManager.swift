@@ -42,14 +42,14 @@ enum SystemGestureManager {
         /// / App Exposé). Cleared alongside the trackpad key so the Dock stops it.
         let dockKeys: [String]
         /// True when killing the Dock is enough to apply a change; false when the
-        /// change (pure space-switching) only takes full effect after a re-login.
+        /// True when the change applies without requiring a re-login.
         let appliesWithoutLogout: Bool
     }
 
     static let threeFingerHoriz = NativeGesture(
         key: "TrackpadThreeFingerHorizSwipeGesture",
         title: "3-Finger Swipe Left/Right (Switch Pages / Full-Screen Apps)",
-        defaultEnabled: true, dockKeys: [], appliesWithoutLogout: false)
+        defaultEnabled: true, dockKeys: [], appliesWithoutLogout: true)
     static let threeFingerVert = NativeGesture(
         key: "TrackpadThreeFingerVertSwipeGesture",
         title: "3-Finger Swipe Up/Down (Mission Control / App Exposé)",
@@ -59,7 +59,7 @@ enum SystemGestureManager {
     static let fourFingerHoriz = NativeGesture(
         key: "TrackpadFourFingerHorizSwipeGesture",
         title: "4-Finger Swipe Left/Right (Switch Full-Screen Apps)",
-        defaultEnabled: false, dockKeys: [], appliesWithoutLogout: false)
+        defaultEnabled: false, dockKeys: [], appliesWithoutLogout: true)
     static let fourFingerVert = NativeGesture(
         key: "TrackpadFourFingerVertSwipeGesture",
         title: "4-Finger Swipe Up/Down (Mission Control / App Exposé)",
@@ -70,6 +70,7 @@ enum SystemGestureManager {
         key: "TrackpadThreeFingerTapGesture",
         title: "3-Finger Tap (Look Up & Data Detectors)",
         defaultEnabled: false, dockKeys: [], appliesWithoutLogout: true)
+
     // Never reported as conflicts: Glide has no pinch gestures and its
     // processor rejects pinch-shaped input (pinchSpreadThreshold), so native
     // pinch/spread can't collide. Kept in `all` only so copies disabled by an
@@ -174,7 +175,9 @@ enum SystemGestureManager {
                 for dockKey in gesture.dockKeys {
                     write(domain: dockDomain, key: dockKey, bool: false)
                 }
-                AppLogger.debug("[SystemGesture] Disabled native \(gesture.key)")
+                // Immediately disable in the kernel event status driver
+                _ = GLDTSetSystemGestureProperty(gesture.key, 0)
+                AppLogger.debug("[SystemGesture] Disabled native \(gesture.key) (kernel + defaults)")
             }
             saveBackups(store)
             runProcess("/usr/bin/killall", ["Dock"])
@@ -189,6 +192,7 @@ enum SystemGestureManager {
             var store = backups()
             for gesture in gestures {
                 let saved = store[gesture.key]
+                let targetVal = saved?[trackpadDomains[0] + "/" + gesture.key] ?? nativeOnValue
                 for domain in trackpadDomains {
                     write(domain: domain, key: gesture.key,
                           int: saved?[domain + "/" + gesture.key] ?? nativeOnValue)
@@ -197,13 +201,16 @@ enum SystemGestureManager {
                     let savedDock = saved?[dockDomain + "/" + dockKey]
                     write(domain: dockDomain, key: dockKey, bool: (savedDock ?? 1) != 0)
                 }
+                // Immediately restore in the kernel event status driver
+                _ = GLDTSetSystemGestureProperty(gesture.key, Int32(targetVal))
                 store[gesture.key] = nil
-                AppLogger.debug("[SystemGesture] Re-enabled native \(gesture.key)")
+                AppLogger.debug("[SystemGesture] Re-enabled native \(gesture.key) (kernel + defaults)")
             }
             saveBackups(store)
             runProcess("/usr/bin/killall", ["Dock"])
         }
     }
+
 
     /// Auto mode: disable every native gesture that currently collides with a
     /// configured Glide gesture. Safe to call often — skips work when clean.

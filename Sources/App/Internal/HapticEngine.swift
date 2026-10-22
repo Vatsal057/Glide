@@ -213,6 +213,13 @@ final class HapticEngine {
     /// Serializes concurrent actuator calls — surface-feel pulses from the MT
     /// thread can race discrete pattern pulses from main.
     private let pulseLock = NSLock()
+    private(set) var pulseCount: Int = 0
+
+    func resetPulseCount() {
+        pulseLock.lock()
+        pulseCount = 0
+        pulseLock.unlock()
+    }
 
     /// Fires one raw actuator pulse. Safe to call from the multitouch thread:
     /// the private-actuator path runs inline on the caller, and only the
@@ -222,6 +229,7 @@ final class HapticEngine {
     /// SurfaceFeelEngine, which snapshots it for the MT thread.
     func pulse(_ strength: HapticStrength) {
         pulseLock.lock()
+        pulseCount += 1
         let ok: Bool
         if let actuator, let actuate = fnActuate {
             ok = actuate(actuator, strength.actuationID, 0, 0, 0) == KERN_SUCCESS

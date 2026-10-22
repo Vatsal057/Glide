@@ -83,4 +83,30 @@ final class MultitouchBridge {
             setMinimumContactCount(3)
         }
     }
+
+    // MARK: - System Response Control
+
+    /// Hardware force response and Taptic actuator system feedback.
+    /// Setting this false silences the native physical click sound/vibration
+    /// so Glide can deliver pure synthesized haptics without crunch.
+    var isSystemResponseEnabled: Bool {
+        get { GLDTGetSystemResponseEnabled() }
+        set { _ = GLDTSetSystemResponseEnabled(newValue) }
+    }
+
+    // MARK: - Hardware Button State Callback
+
+    /// Connects to MultitouchSupport MTRegisterButtonStateCallback for zero-latency
+    /// mechanical/Taptic click detection.
+    func setButtonStateCallback(_ callback: @escaping GLDTButtonStateCallback) {
+        GLDTSetButtonStateCallback(callback, nil)
+    }
+
+    /// Last reported hardware button state (1 = pressed, 0 = released).
+    var lastButtonState: Int32 {
+        GLDTGetLastButtonState()
+    }
 }
+
+
+

@@ -26,6 +26,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             runEdgeControlsVerification(forceFailure: true)
             exit(0)
         }
+        if CommandLine.arguments.contains("--test-click-haptics") {
+            runClickHapticVerification(forceFailure: false)
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--test-click-haptics-fail") {
+            runClickHapticVerification(forceFailure: true)
+            exit(0)
+        }
 
         EngineBridge.shared.startEngine()
         if OnboardingController.shouldShow {
@@ -783,6 +791,105 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print("[TEST-EDGE] Split Edge half-half touch detection passed.")
 
         print("[TEST-EDGE] ✅ Trackpad Edge Controls verification PASSED.")
+    }
+
+    @MainActor
+    private func runClickHapticVerification(forceFailure: Bool) {
+        print("[TEST-CLICK] Running 3-Finger Click Haptic & Hardware Silence verification suite...")
+
+        let engine = GestureEngine.shared
+        engine.start()
+        defer { engine.stop() }
+
+        // 1. Hardware silence during early touch-down (states [3, 3, 2]) vs 2-finger control ([3, 3])
+        _ = GLDTSetSystemResponseEnabled(true)
+        let twoFingerStates: [Int32] = [3, 3]
+        twoFingerStates.withUnsafeBufferPointer { buf in
+            GLDTSimulateTouchStatesForTest(buf.baseAddress, Int32(buf.count), 0)
+        }
+        let controlSysResponse = GLDTGetSystemResponseEnabled()
+        print("[TEST-CLICK] Control (2-finger [3,3]): SystemResponseEnabled = \(controlSysResponse)")
+        if !controlSysResponse {
+            print("[TEST-CLICK] ❌ FAILED: 2-finger touch unexpectedly silenced hardware")
+            exit(1)
+        }
+
+        // Now test 3 fingers where 3rd finger is still in state 2 (making contact) — unless forceFailure is set
+        let threeFingerEarlyStates: [Int32] = forceFailure ? [3, 3] : [3, 3, 2]
+        threeFingerEarlyStates.withUnsafeBufferPointer { buf in
+            GLDTSimulateTouchStatesForTest(buf.baseAddress, Int32(buf.count), 0)
+        }
+        let earlySysResponse = GLDTGetSystemResponseEnabled()
+        print("[TEST-CLICK] Treatment (3-finger early contact \(threeFingerEarlyStates)): SystemResponseEnabled = \(earlySysResponse)")
+        if earlySysResponse != false {
+            print("[TEST-CLICK] ❌ FAILED: Hardware system actuations remained enabled (\(earlySysResponse)) during 3-finger early contact!")
+            exit(1)
+        }
+
+        // Restore when fingers lift (<3 contacts, buttonState == 0)
+        let zeroStates: [Int32] = []
+        zeroStates.withUnsafeBufferPointer { buf in
+            GLDTSimulateTouchStatesForTest(buf.baseAddress, 0, 0)
+        }
+        let restoredSysResponse = GLDTGetSystemResponseEnabled()
+        print("[TEST-CLICK] Post-lift restore (0 fingers, button=0): SystemResponseEnabled = \(restoredSysResponse)")
+        if !restoredSysResponse {
+            print("[TEST-CLICK] ❌ FAILED: Hardware system actuations did not restore after lift!")
+            exit(1)
+        }
+
+        // 2. Click deduplication across MTButtonStateCallback + suppressionTap + clickObservationTap
+        let savedRules = Settings.shared.rules
+        let savedHaptics = Settings.shared.hapticFeedbackEnabled
+        defer {
+            Settings.shared.rules = savedRules
+            Settings.shared.hapticFeedbackEnabled = savedHaptics
+        }
+        Settings.shared.hapticFeedbackEnabled = true
+        var testRule = GestureRule(name: "Test 3-Finger Click Knock", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
+        testRule.hapticPattern = .knock
+        Settings.shared.rules = [testRule]
+
+        // Simulate 3 simultaneous fingers in state 4
+        let threeActive: [Int32] = [4, 4, 4]
+        threeActive.withUnsafeBufferPointer { buf in
+            GLDTSimulateTouchStatesForTest(buf.baseAddress, Int32(buf.count), 1)
+        }
+        let dummyDevice = UnsafeMutableRawPointer(bitPattern: 1)!
+        TouchTracker.updateDeviceFingerCount(device: dummyDevice, count: 3)
+        TouchTracker.glideActiveTouches = 3
+
+        // Control: calling processClick directly 3 times without handleClickDown deduplication fires 3 pulses
+        HapticEngine.shared.resetPulseCount()
+        engine.processClick(fingerCount: 3)
+        engine.processClick(fingerCount: 3)
+        engine.processClick(fingerCount: 3)
+        let unguardedPulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Control (3 unguarded processClick calls): pulseCount = \(unguardedPulses)")
+        if unguardedPulses != 3 {
+            print("[TEST-CLICK] ❌ FAILED: Control expected 3 pulses, got \(unguardedPulses)")
+            exit(1)
+        }
+
+        // Treatment: calling handleClickDown() 3 times within clickCooldown (simulating button callback + suppressionTap + clickObservationTap)
+        HapticEngine.shared.resetPulseCount()
+        engine.inputManager.lastClickTime = 0
+        let r1 = engine.inputManager.handleClickDown()
+        let r2 = engine.inputManager.handleClickDown()
+        let r3 = engine.inputManager.handleClickDown()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let deduplicatedPulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Treatment (3 concurrent handleClickDown calls): matched=(\(r1),\(r2),\(r3)), pulseCount = \(deduplicatedPulses)")
+        if !(r1 && r2 && r3) || deduplicatedPulses != 1 {
+            print("[TEST-CLICK] ❌ FAILED: Expected matched=(true,true,true) and pulseCount=1, got pulseCount=\(deduplicatedPulses)")
+            exit(1)
+        }
+
+        // Cleanup hardware state
+        zeroStates.withUnsafeBufferPointer { buf in
+            GLDTSimulateTouchStatesForTest(buf.baseAddress, 0, 0)
+        }
+        print("[TEST-CLICK] ✅ 3-Finger Click Haptic & Hardware Silence verification PASSED.")
     }
 }
 
