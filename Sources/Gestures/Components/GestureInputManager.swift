@@ -460,15 +460,28 @@ final class GestureInputManager {
         return true
     }
 
+    private var isForceClickEngaged: Bool = false
+
+    func resetForceClickState() {
+        isForceClickEngaged = false
+    }
+
     /// Deep-press (stage 2) → force click. Called from both the suppression tap and the
-    /// NSEvent pressure monitor; the cooldown dedupes if both ever see the same press.
+    /// NSEvent pressure monitor. Latched so it fires exactly once per physical deep-press
+    /// gesture, and does not repeat continuously while held.
     func handleDeepPress(stage: Int) {
+        if stage < 2 {
+            isForceClickEngaged = false
+            return
+        }
         guard stage >= 2, let engine = engine, engine.isRunning else { return }
+        guard !isForceClickEngaged else { return }
         let count = TouchTracker.getThreeFingerCount()
         let peak = TouchTracker.getSessionPeakActiveTouches()
         guard TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastForceClickTime > forceCooldown else { return }
+        isForceClickEngaged = true
         lastForceClickTime = now
         DispatchQueue.main.async { engine.processForceClick(fingerCount: count) }
     }

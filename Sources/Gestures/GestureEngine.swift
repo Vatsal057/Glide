@@ -372,6 +372,7 @@ final class GestureEngine {
     }
 
     private func finishIfNeeded() {
+        inputManager.resetForceClickState()
         if case .switchingApps(let data) = phase { commitAppSwitcher(data: data) }
         if case .continuousSwipe(let data) = phase { executeContinuousEndAction(for: data) }
         phase = .idle
