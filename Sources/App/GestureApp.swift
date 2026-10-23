@@ -885,6 +885,61 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
+        // 3. Release haptic verification (natural press-down + release pulse on lift, NO timer leak)
+        // Verify isClickDepressed is currently latched
+        let isDepressed = engine.isClickDepressed
+        print("[TEST-CLICK] Down-click state: isClickDepressed = \(isDepressed)")
+        if !isDepressed {
+            print("[TEST-CLICK] ❌ FAILED: isClickDepressed was not latched after down-click")
+            exit(1)
+        }
+
+        // Verify no hardcoded timer leak while held down: wait 150ms and assert pulseCount is STILL 1
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        let heldPulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Hold check (150ms delay): pulseCount = \(heldPulses)")
+        if heldPulses != 1 {
+            print("[TEST-CLICK] ❌ FAILED: Hardcoded timer leaked haptic while held (pulseCount = \(heldPulses), expected 1)")
+            exit(1)
+        }
+
+        // Release physical click
+        engine.processClickRelease()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let releasedPulses = HapticEngine.shared.pulseCount
+        let postReleaseDepressed = engine.isClickDepressed
+        print("[TEST-CLICK] Physical release check: pulseCount = \(releasedPulses), isClickDepressed = \(postReleaseDepressed)")
+        if releasedPulses != 2 || postReleaseDepressed {
+            print("[TEST-CLICK] ❌ FAILED: Expected release pulse (pulseCount=2) and isClickDepressed=false, got pulseCount=\(releasedPulses), isClickDepressed=\(postReleaseDepressed)")
+            exit(1)
+        }
+
+        // Deduplication / idempotency check: repeat processClickRelease() must not fire additional release pulses
+        engine.processClickRelease()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let repeatReleasePulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Repeat release check: pulseCount = \(repeatReleasePulses)")
+        if repeatReleasePulses != 2 {
+            print("[TEST-CLICK] ❌ FAILED: Idempotent release check failed, got pulseCount = \(repeatReleasePulses), expected 2")
+            exit(1)
+        }
+
+        // Pattern .none check: when haptic is none, down and release do NOT pulse
+        var noneRule = GestureRule(name: "Test None Click", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
+        noneRule.hapticPattern = HapticPattern.none
+        Settings.shared.rules = [noneRule]
+        HapticEngine.shared.resetPulseCount()
+        engine.processClick(fingerCount: 3)
+        let noneDownPulses = HapticEngine.shared.pulseCount
+        let noneDepressed = engine.isClickDepressed
+        engine.processClickRelease()
+        let noneReleasePulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Pattern .none check: downPulses=\(noneDownPulses), isClickDepressed=\(noneDepressed), releasePulses=\(noneReleasePulses)")
+        if noneDownPulses != 0 || noneDepressed || noneReleasePulses != 0 {
+            print("[TEST-CLICK] ❌ FAILED: Pattern .none unexpectedly triggered haptics")
+            exit(1)
+        }
+
         // Cleanup hardware state
         zeroStates.withUnsafeBufferPointer { buf in
             GLDTSimulateTouchStatesForTest(buf.baseAddress, 0, 0)

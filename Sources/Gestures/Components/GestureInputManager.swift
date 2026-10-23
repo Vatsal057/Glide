@@ -126,7 +126,7 @@ final class GestureInputManager {
                 im.handleClickDown()
             } else if buttonState == 0 {
                 guard im.engine?.isRunning == true else { return }
-                DispatchQueue.main.async { im.engine?.flushPendingClick() }
+                DispatchQueue.main.async { im.engine?.processClickRelease() }
             }
         }
     }
@@ -176,7 +176,7 @@ final class GestureInputManager {
                         let count = TouchTracker.getThreeFingerCount()
                         let peak = TouchTracker.getSessionPeakActiveTouches()
                         if TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) {
-                            DispatchQueue.main.async { GestureEngine.shared.flushPendingClick() }
+                            DispatchQueue.main.async { GestureEngine.shared.processClickRelease() }
                             return nil
                         }
                     }
@@ -413,7 +413,7 @@ final class GestureInputManager {
         // scheduling a main-queue block that could have nothing to do.
         if let up = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp], handler: { [weak self] _ in
             guard self?.engine?.isRunning == true else { return }
-            DispatchQueue.main.async { self?.engine?.flushPendingClick() }
+            DispatchQueue.main.async { self?.engine?.processClickRelease() }
         }) { interactionMonitors.append(up) }
 
         // Fallback path only — while 3+ fingers are down the suppression tap consumes

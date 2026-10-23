@@ -284,6 +284,9 @@ final class GestureEngine {
         // Haptic at the moment the click is recognized (mouse-down), even when the
         // action itself is deferred until force-click resolution — feedback should
         // track the gesture, not the outcome.
+        if Settings.shared.hapticFeedbackEnabled && Haptic.patternForRule(rule) != .none {
+            isClickDepressed = true
+        }
         Haptic.forRule(rule)
         if hasForceRule {
             pendingClickTimeout?.cancel()
@@ -293,6 +296,8 @@ final class GestureEngine {
             fireClickRule(rule, label: "Click", fingerCount: n)
         }
     }
+
+    private(set) var isClickDepressed: Bool = false
 
     /// Safety net for a missed mouse-up. While the left button is still physically
     /// held, resolving now would fire a click mid-hold (the user may still be heading
@@ -304,11 +309,23 @@ final class GestureEngine {
             if NSEvent.pressedMouseButtons & 1 != 0 {
                 self.armPendingClickSafetyTimeout()
             } else {
-                self.flushPendingClick()
+                self.processClickRelease()
             }
         }
         pendingClickTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + pendingClickSafetyTimeout, execute: timeout)
+    }
+
+    /// Called when the physical click is released (buttonState == 0 or leftMouseUp).
+    /// Fires any pending click and plays the mechanical release haptic.
+    func processClickRelease() {
+        flushPendingClick()
+        if isClickDepressed {
+            isClickDepressed = false
+            if Settings.shared.hapticFeedbackEnabled {
+                HapticEngine.shared.pulse(.release)
+            }
+        }
     }
 
     /// Called when a left mouse-up is observed. If a click is pending (no deep press
@@ -339,6 +356,9 @@ final class GestureEngine {
         pendingClickTimeout = nil
         pendingClick = nil
 
+        if Settings.shared.hapticFeedbackEnabled && Haptic.patternForRule(rule) != .none {
+            isClickDepressed = true
+        }
         Haptic.forRule(rule)   // at the deep press itself
         fireClickRule(rule, label: "Force Click", fingerCount: n)
     }

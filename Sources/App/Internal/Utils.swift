@@ -6,14 +6,33 @@ import Cocoa
 
 enum Haptic {
 
+    /// Rule-aware pattern lookup: per-gesture override wins, else the pattern
+    /// assigned to the action's category.
+    static func patternForRule(_ rule: GestureRule) -> HapticPattern {
+        if let pattern = rule.hapticPattern {
+            return pattern
+        }
+        switch rule.action {
+        case .doNothing:
+            return .none
+        case .quitApp, .forceQuitApp, .quitFrontmost, .closeWindow, .emptyTrash:
+            return Settings.shared.hapticPattern(for: .destructiveAction)
+        case .minimizeWindow, .minimizeAllApps, .restoreMinimizedApps,
+             .maximizeWindow, .restoreWindow,
+             .enterFullscreen, .exitFullscreen, .toggleFullscreen,
+             .snapLeft, .snapRight, .snapTopLeft, .snapTopRight,
+             .snapBottomLeft, .snapBottomRight, .centerWindow, .moveNextDisplay:
+            return Settings.shared.hapticPattern(for: .windowAction)
+        default:
+            return Settings.shared.hapticPattern(for: .otherAction)
+        }
+    }
+
     /// Rule-aware entry point: per-gesture override wins, else the pattern
     /// assigned to the action's category.
     static func forRule(_ rule: GestureRule) {
-        if let pattern = rule.hapticPattern {
-            HapticEngine.shared.play(pattern)
-        } else {
-            forAction(rule.action)
-        }
+        let pattern = patternForRule(rule)
+        HapticEngine.shared.play(pattern)
     }
 
     static func forAction(_ action: GestureAction) {

@@ -344,9 +344,10 @@ final class TextureSound {
 
     private func strengthGain(_ s: HapticStrength) -> Double {
         switch s {
-        case .weak:   return 0.50
-        case .medium: return 0.72
-        case .strong: return 1.0
+        case .release: return 0.30
+        case .weak:    return 0.50
+        case .medium:  return 0.72
+        case .strong:  return 1.0
         }
     }
 

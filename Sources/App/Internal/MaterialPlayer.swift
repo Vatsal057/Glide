@@ -269,6 +269,7 @@ final class MaterialPlayer {
     /// Firmer press shifts the pick one step stronger; light press weaker.
     private func pressureBiased(_ s: HapticStrength, pressure: Double) -> HapticStrength {
         switch s {
+        case .release: return .release
         case .weak:   return pressure > 0.66 ? .medium : .weak
         case .medium: return pressure > 0.66 ? .strong : (pressure < 0.33 ? .weak : .medium)
         case .strong: return pressure < 0.33 ? .medium : .strong
@@ -285,6 +286,7 @@ final class MaterialPlayer {
     /// Fast movement ticks softer rather than harder.
     private func weakened(_ s: HapticStrength) -> HapticStrength {
         switch s {
+        case .release: return .release
         case .weak:   return .weak
         case .medium: return .weak
         case .strong: return .medium

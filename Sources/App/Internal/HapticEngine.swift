@@ -7,25 +7,28 @@ import IOKit
 
 /// One physical pulse strength on the Taptic Engine.
 enum HapticStrength: String, CaseIterable, Codable {
-    case weak = "weak"
-    case medium = "medium"
-    case strong = "strong"
+    case release = "release"
+    case weak    = "weak"
+    case medium  = "medium"
+    case strong  = "strong"
 
-    /// MTActuator built-in actuation IDs (3 = weak, 4 = medium, 6 = strong).
+    /// MTActuator built-in actuation IDs (1 = release/back, 3 = weak, 4 = medium, 6 = strong).
     var actuationID: Int32 {
         switch self {
-        case .weak:   return 3
-        case .medium: return 4
-        case .strong: return 6
+        case .release: return 1
+        case .weak:    return 3
+        case .medium:  return 4
+        case .strong:  return 6
         }
     }
 
     /// Public-API stand-in when the private actuator is unavailable.
     var fallback: NSHapticFeedbackManager.FeedbackPattern {
         switch self {
-        case .weak:   return .alignment
-        case .medium: return .generic
-        case .strong: return .levelChange
+        case .release: return .alignment
+        case .weak:    return .alignment
+        case .medium:  return .generic
+        case .strong:  return .levelChange
         }
     }
 }
@@ -37,9 +40,10 @@ extension HapticStrength: Comparable {
 
     private var rank: Int {
         switch self {
-        case .weak:   return 0
-        case .medium: return 1
-        case .strong: return 2
+        case .release: return 0
+        case .weak:    return 1
+        case .medium:  return 2
+        case .strong:  return 3
         }
     }
 }
@@ -189,6 +193,17 @@ final class HapticEngine {
 
     // MARK: Playback
 
+    private var scheduledWorkItems: [DispatchWorkItem] = []
+
+    func cancelPending() {
+        if Thread.isMainThread {
+            scheduledWorkItems.forEach { $0.cancel() }
+            scheduledWorkItems.removeAll()
+        } else {
+            DispatchQueue.main.sync { self.cancelPending() }
+        }
+    }
+
     func play(event: HapticEvent) {
         play(Settings.shared.hapticPattern(for: event))
     }
@@ -199,13 +214,16 @@ final class HapticEngine {
             DispatchQueue.main.async { self.play(pattern) }
             return
         }
+        cancelPending()
         for step in pattern.steps {
             if step.ms == 0 {
                 pulse(step.strength)
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step.ms)) { [weak self] in
+                let item = DispatchWorkItem { [weak self] in
                     self?.pulse(step.strength)
                 }
+                scheduledWorkItems.append(item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step.ms), execute: item)
             }
         }
     }
@@ -216,6 +234,7 @@ final class HapticEngine {
     private(set) var pulseCount: Int = 0
 
     func resetPulseCount() {
+        cancelPending()
         pulseLock.lock()
         pulseCount = 0
         pulseLock.unlock()
