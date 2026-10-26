@@ -1395,8 +1395,8 @@ struct GestureApp: App {
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
-        .defaultSize(width: 820, height: 600)
-        .windowResizability(.contentMinSize)
+        .defaultSize(width: 980, height: 700)
+        .windowResizability(.contentSize)
 
         SwiftUI.Settings { EmptyView() }
     }

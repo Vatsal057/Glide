@@ -15,105 +15,63 @@ struct EdgeControlsTab: View {
     private var settings: EdgeControlsSettings { store.edgeControls }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                introCard
-
-                if settings.enabled {
-                    diagramCard
-                    edgeAssignmentsCard
-                    tuningCard
-
-                    if settings.usesScroll {
-                        scrollCard
-                    }
-
-                    HStack {
-                        Spacer()
-                        Button("Reset Edge Controls to Defaults") {
-                            withAnimation { store.resetEdgeControls() }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
+        PreferencesPage(symbol: "rectangle.inset.filled",
+                        title: "Edge Controls",
+                        summary: "Slide along the rim for volume, brightness, and more.",
+                        isOn: binding(\.enabled)) {
+            diagramCard
+            edgeAssignmentsCard
+            tuningCard
+            if settings.usesScroll {
+                scrollCard
             }
-            .padding()
-            .animation(.easeInOut(duration: 0.2), value: settings.enabled)
+            ResetSection(title: "Reset Edge Controls to Defaults") { store.resetEdgeControls() }
         }
-    }
-
-    // MARK: - Intro Card
-
-    private var introCard: some View {
-        TuningSection(title: "Edge Controls", icon: "rectangle.inset.filled") {
-            Toggle("Enable trackpad edge sliding controls", isOn: Binding(
-                get: { settings.enabled },
-                set: { val in store.updateEdgeControls { $0.enabled = val } }
-            ))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            explainer("Slide a single finger along any outer edge of your trackpad to smoothly adjust volume, display brightness, scroll the window under the cursor, or scrub through open apps.\n\nThe pointer holds still once an edge gesture takes over, and ordinary cursor movement near the rim is left alone until you clearly commit to sliding along it.\n\nVolume and brightness use the native macOS bezel overlays with zero idle CPU overhead.")
-        }
+        .animation(.easeOut(duration: 0.2), value: settings.enabled)
     }
 
     // MARK: - Interactive Trackpad Diagram Card
 
     private var diagramCard: some View {
-        TuningSection(title: "Trackpad Surface", icon: "aspectratio") {
-            VStack(spacing: 12) {
-                Text("Click an edge or slide on your trackpad to highlight it:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-
-                InteractiveEdgeDiagram(
-                    settings: settings,
-                    selectedEdge: $selectedEdge,
-                    activeEdge: controller.activeEdge
-                )
-                .frame(height: 180)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-            }
+        Section {
+            InteractiveEdgeDiagram(
+                settings: settings,
+                selectedEdge: $selectedEdge,
+                activeEdge: controller.activeEdge
+            )
+            .frame(height: 200)
+            .padding(.vertical, 6)
         }
     }
 
     // MARK: - Edge Assignments Card
 
     private var edgeAssignmentsCard: some View {
-        TuningSection(title: "Edge Actions", icon: "slider.horizontal.below.rectangle") {
-            VStack(spacing: 0) {
+        Section("Edge Actions") {
                 edgeSection(
                     for: .top,
                     isSplit: binding(\.splitTop),
                     primaryAction: binding(\.topEdge),
                     secondaryAction: binding(\.topEdgeSecondary)
                 )
-                Divider().padding(.leading, 36)
                 edgeSection(
                     for: .bottom,
                     isSplit: binding(\.splitBottom),
                     primaryAction: binding(\.bottomEdge),
                     secondaryAction: binding(\.bottomEdgeSecondary)
                 )
-                Divider().padding(.leading, 36)
                 edgeSection(
                     for: .left,
                     isSplit: binding(\.splitLeft),
                     primaryAction: binding(\.leftEdge),
                     secondaryAction: binding(\.leftEdgeSecondary)
                 )
-                Divider().padding(.leading, 36)
                 edgeSection(
                     for: .right,
                     isSplit: binding(\.splitRight),
                     primaryAction: binding(\.rightEdge),
                     secondaryAction: binding(\.rightEdgeSecondary)
                 )
-            }
         }
     }
 
@@ -135,9 +93,10 @@ struct EdgeControlsTab: View {
             // Header Row: Edge icon & name, active badge, and Split segmented control
             HStack(spacing: 12) {
                 Image(systemName: isSplit.wrappedValue ? "square.split.2x1" : primaryAction.wrappedValue.iconName)
-                    .foregroundColor(primaryAction.wrappedValue == .none && !isSplit.wrappedValue ? .secondary : .accentColor)
-                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(primaryAction.wrappedValue == .none && !isSplit.wrappedValue ? Color.secondary : Color.accentColor)
+                    .font(.body.weight(.medium))
                     .frame(width: 24)
+                    .accessibilityHidden(true)
 
                 HStack(spacing: 6) {
                     Text(edge.displayName)
@@ -145,12 +104,12 @@ struct EdgeControlsTab: View {
                         .fontWeight(isSelected ? .semibold : .regular)
 
                     if isActive {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 7, height: 7)
-                        Text("Active")
-                            .font(.caption2)
-                            .foregroundColor(.green)
+                        Text("In use")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
                     }
                 }
 
@@ -168,11 +127,6 @@ struct EdgeControlsTab: View {
             if !isSplit.wrappedValue {
                 // Single Full Edge Action Row
                 HStack(spacing: 12) {
-                    Text(edge.isHorizontal ? "Slide horizontally (left ⇄ right)" : "Slide vertically (up ⇄ down)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .padding(.leading, 36)
-
                     Spacer()
 
                     actionPicker(selection: primaryAction)
@@ -183,8 +137,8 @@ struct EdgeControlsTab: View {
                     HStack(spacing: 10) {
                         HStack(spacing: 6) {
                             Image(systemName: firstHalfIcon)
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Text(firstHalfLabel)
                                 .font(.caption)
                                 .foregroundColor(.secondary)
@@ -199,8 +153,8 @@ struct EdgeControlsTab: View {
                     HStack(spacing: 10) {
                         HStack(spacing: 6) {
                             Image(systemName: secondHalfIcon)
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Text(secondHalfLabel)
                                 .font(.caption)
                                 .foregroundColor(.secondary)
@@ -214,9 +168,10 @@ struct EdgeControlsTab: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(isSelected ? Color.accentColor.opacity(0.08) : Color.clear)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(isSelected ? Color.accentColor.opacity(0.08) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
             selectedEdge = edge
@@ -237,111 +192,37 @@ struct EdgeControlsTab: View {
     // MARK: - Tuning Card
 
     private var tuningCard: some View {
-        TuningSection(title: "Sensitivity & Margin", icon: "ruler") {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Edge Margin Depth")
-                            .font(.body)
-                        Spacer()
-                        Text("\(String(format: "%.1f", settings.marginMm)) mm")
-                            .font(.body.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { settings.marginMm },
-                            set: { val in store.updateEdgeControls { $0.marginMm = val } }
-                        ),
-                        in: EdgeControlsSettings.marginMmRange,
-                        step: 0.5
-                    )
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                explainer("How far inward from each physical edge a swipe can begin. Drifting past it before the gesture takes over hands control straight back to normal cursor motion.\n\nOnce a gesture has taken over it gets 10 mm more room than this, so ordinary finger wander partway through a slide doesn't drop it.")
-
-                Divider().padding(.horizontal, 12)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Activation Travel")
-                            .font(.body)
-                        Spacer()
-                        Text("\(String(format: "%.1f", settings.activationTravelMm)) mm")
-                            .font(.body.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { settings.activationTravelMm },
-                            set: { val in store.updateEdgeControls { $0.activationTravelMm = val } }
-                        ),
-                        in: EdgeControlsSettings.activationTravelMmRange,
-                        step: 0.5
-                    )
-                }
-                .padding(.horizontal, 12)
-
-                explainer("How far you must slide along an edge before it takes over. This is the main dial for accidental triggers: raise it if edge controls fire while you are just moving the pointer near the rim, lower it if they feel slow to engage.\n\nThe slide also has to run roughly parallel to the edge, so moving diagonally away from it keeps controlling the cursor no matter how far you go.")
-            }
-            .padding(.bottom, 6)
+        Section("Sensitivity") {
+            mmSlider("Edge depth", value: binding(\.marginMm),
+                     range: EdgeControlsSettings.marginMmRange, step: 0.5, format: "%.1f mm",
+                     info: "How far in from the rim a slide can begin. Once a slide takes over it gets 10 mm more room, so finger wander doesn't drop it.")
+            mmSlider("Activation travel", value: binding(\.activationTravelMm),
+                     range: EdgeControlsSettings.activationTravelMmRange, step: 0.5, format: "%.1f mm",
+                     info: "How far you slide along an edge before it takes over — the main dial for accidental triggers. Raise it if edges fire while you're just pointing near the rim.")
         }
     }
 
     // MARK: - Scroll Card
 
     private var scrollCard: some View {
-        TuningSection(title: "Edge Scrolling", icon: "arrow.up.arrow.down") {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Scroll Speed")
-                            .font(.body)
-                        Spacer()
-                        Text("\(String(format: "%.0f", settings.scrollSpeed)) pt/mm")
-                            .font(.body.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { settings.scrollSpeed },
-                            set: { val in store.updateEdgeControls { $0.scrollSpeed = val } }
-                        ),
-                        in: EdgeControlsSettings.scrollSpeedRange,
-                        step: 1
-                    )
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                explainer("How much the page moves for each millimetre your finger travels along the edge. Lower is more precise, higher covers a long document in one slide.")
-
-                Divider().padding(.horizontal, 12)
-
-                Toggle("Glide after lifting your finger", isOn: binding(\.scrollMomentum))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-
-                explainer(settings.scrollMomentum
-                          ? "A flick keeps scrolling and coasts to a stop, the way two-finger scrolling does."
-                          : "Scrolling stops the moment you lift, for tighter control over exactly where you land.")
-
-                Divider().padding(.horizontal, 12)
-
-                Toggle("Reverse scroll direction", isOn: binding(\.invertScroll))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-
-                explainer(settings.invertScroll
-                          ? "Sliding up a side edge, or right along a top or bottom edge, moves up the page — the scrollbar convention."
-                          : "Sliding up a side edge, or right along a top or bottom edge, moves down the page, matching the system's natural scrolling.")
-
-                explainer("Every edge scrolls vertically, including the top and bottom. The pointer holds still while you scroll, so it always lands on the window it started over.")
-                    .padding(.bottom, 2)
+        Section {
+            mmSlider("Scroll speed", value: binding(\.scrollSpeed),
+                     range: EdgeControlsSettings.scrollSpeedRange, step: 1, format: "%.0f pt/mm",
+                     info: "How far the page moves per millimetre of slide. Every edge scrolls vertically, and the pointer holds still so you scroll the window it started over.")
+            Toggle(isOn: binding(\.scrollMomentum)) {
+                RowLabel(title: "Glide after lifting your finger",
+                         info: settings.scrollMomentum
+                            ? "A flick coasts to a stop, like two-finger scrolling."
+                            : "Scrolling stops the moment you lift.")
             }
-            .padding(.bottom, 6)
+            Toggle(isOn: binding(\.invertScroll)) {
+                RowLabel(title: "Reverse scroll direction",
+                         info: settings.invertScroll
+                            ? "Sliding up a side edge (or right along top/bottom) moves up the page — the scrollbar convention."
+                            : "Sliding up a side edge (or right along top/bottom) moves down the page, like natural scrolling.")
+            }
+        } header: {
+            Text("Edge Scrolling")
         }
     }
 
@@ -354,12 +235,23 @@ struct EdgeControlsTab: View {
         )
     }
 
-    private func explainer(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+    private func mmSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>,
+                          step: Double, format: String, info: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                RowLabel(title: title, info: info)
+                Spacer(minLength: 16)
+                Text(String(format: format, value.wrappedValue))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            // Rounded in the binding rather than `step:`, which draws tick marks.
+            Slider(value: Binding(get: { value.wrappedValue },
+                                  set: { value.wrappedValue = ($0 / step).rounded() * step }),
+                   in: range) { Text(title) }
+                .labelsHidden()
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -376,12 +268,7 @@ private struct InteractiveEdgeDiagram: View {
         GeometryReader { geo in
             ZStack {
                 // Pad surface background
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(Color.secondary.opacity(0.2), lineWidth: 1.5)
-                    )
+                PadSurface(cornerRadius: 16)
 
                 // Edge Strips
                 edgeStrips(for: .top, in: geo)
@@ -391,12 +278,12 @@ private struct InteractiveEdgeDiagram: View {
 
                 // Trackpad center label
                 VStack(spacing: 4) {
-                    Image(systemName: "hand.point.up.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(.secondary.opacity(0.5))
-                    Text("Standard Cursor Area")
-                        .font(.caption2)
-                        .foregroundColor(.secondary.opacity(0.6))
+                    Image(systemName: "cursorarrow")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                    Text("Normal pointing")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -462,16 +349,16 @@ private struct InteractiveEdgeDiagram: View {
         let isConfigured = action != .none
 
         let fillColor: Color = {
-            if isActive { return Color.green.opacity(0.35) }
+            if isActive { return Color.accentColor.opacity(0.45) }
             if isSelected { return Color.accentColor.opacity(0.25) }
-            if isConfigured { return Color.accentColor.opacity(0.12) }
+            if isConfigured { return Color.accentColor.opacity(0.10) }
             return Color.secondary.opacity(0.08)
         }()
 
         let strokeColor: Color = {
-            if isActive { return Color.green }
+            if isActive { return Color.accentColor }
             if isSelected { return Color.accentColor }
-            if isConfigured { return Color.accentColor.opacity(0.4) }
+            if isConfigured { return Color.accentColor.opacity(0.35) }
             return Color.clear
         }()
 
@@ -485,8 +372,8 @@ private struct InteractiveEdgeDiagram: View {
                 HStack(spacing: 4) {
                     if isConfigured {
                         Image(systemName: action.iconName)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(isActive ? .green : (isSelected ? .accentColor : .primary.opacity(0.7)))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(isActive || isSelected ? Color.accentColor : Color.primary.opacity(0.7))
                     }
                 }
             )
@@ -494,9 +381,12 @@ private struct InteractiveEdgeDiagram: View {
             .position(x: rect.midX, y: rect.midY)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.15)) {
+                withAnimation(.easeOut(duration: 0.15)) {
                     selectedEdge = edge
                 }
             }
+            .accessibilityElement()
+            .accessibilityLabel("\(edge.displayName): \(action.displayName)")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

@@ -3,30 +3,33 @@ import AppKit
 
 enum PrefsTab: String, CaseIterable, Identifiable {
     case gestures      = "Gestures"
-    case keyboard      = "Keyboard"
     case appSwitcher   = "App Switcher"
-    case trackPoint    = "TrackPoint"
     case edgeControls  = "Edge Controls"
+    case trackPoint    = "TrackPoint"
     case surfaceFeel   = "Surface Feel"
     case tuning        = "Tuning"
     case general       = "General"
-    case configuration = "Configuration"
 
     var id: String { rawValue }
 
     var systemImage: String {
         switch self {
-        case .appSwitcher:   return "rectangle.2.swap"
-        case .trackPoint:    return "dot.circle.and.hand.point.up.left.fill"
-        case .edgeControls:  return "rectangle.inset.filled"
-        case .surfaceFeel:   return "waveform"
         case .gestures:      return "hand.draw"
-        case .keyboard:      return "keyboard"
+        case .appSwitcher:   return "rectangle.2.swap"
+        case .edgeControls:  return "rectangle.inset.filled"
+        case .trackPoint:    return "dot.circle.and.hand.point.up.left.fill"
+        case .surfaceFeel:   return "waveform"
         case .tuning:        return "slider.horizontal.3"
         case .general:       return "gearshape"
-        case .configuration: return "doc.text"
         }
     }
+
+    /// Sidebar grouping: what Glide does, how the trackpad feels, Glide itself.
+    static let groups: [(title: String?, tabs: [PrefsTab])] = [
+        ("Actions",  [.gestures, .appSwitcher]),
+        ("Trackpad", [.edgeControls, .trackPoint, .surfaceFeel, .tuning]),
+        (nil,        [.general]),
+    ]
 }
 
 /// Lets other parts of the app decide which tab the Preferences window opens on.
@@ -51,30 +54,37 @@ struct PreferencesWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(PrefsTab.allCases, selection: $navigator.tab) { tab in
-                Label(tab.rawValue, systemImage: tab.systemImage)
-                    .tag(tab)
+            List(selection: $navigator.tab) {
+                ForEach(PrefsTab.groups, id: \.tabs) { group in
+                    Section {
+                        ForEach(group.tabs) { tab in
+                            sidebarRow(tab).tag(tab)
+                        }
+                    } header: {
+                        if let title = group.title { Text(title) }
+                    }
+                }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
             .safeAreaInset(edge: .bottom) { sidebarStatus }
         } detail: {
             Group {
                 switch selectedTab {
-                case .appSwitcher:   AppSwitcherTab()
-                case .trackPoint:    TrackPointTab()
-                case .edgeControls:  EdgeControlsTab()
-                case .surfaceFeel:   FeelTab()
                 case .gestures:      GesturesTab()
-                case .keyboard:      KeyboardTab()
+                case .appSwitcher:   AppSwitcherTab()
+                case .edgeControls:  EdgeControlsTab()
+                case .trackPoint:    TrackPointTab()
+                case .surfaceFeel:   FeelTab()
                 case .tuning:        TuningTab()
                 case .general:       GeneralTab()
-                case .configuration: ConfigurationTab()
                 }
             }
             .navigationTitle(selectedTab.rawValue)
         }
-        .frame(minWidth: 760, minHeight: 520)
+        // ponytail: bounded so sliders never stretch across a full-screen window
+        .frame(minWidth: 860, idealWidth: 980, maxWidth: 1240,
+               minHeight: 560, idealHeight: 700)
         .onAppear {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
@@ -84,23 +94,57 @@ struct PreferencesWindow: View {
         }
     }
 
+    private func sidebarRow(_ tab: PrefsTab) -> some View {
+        HStack {
+            Label(tab.rawValue, systemImage: tab.systemImage)
+            Spacer()
+            if let on = isFeatureOn(tab) {
+                Circle()
+                    .fill(on ? Color.accentColor : Color.secondary.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                    .accessibilityLabel(on ? "On" : "Off")
+                    .help(on ? "\(tab.rawValue) is on" : "\(tab.rawValue) is off")
+            }
+        }
+    }
+
+    /// Features with their own master switch show it in the sidebar.
+    private func isFeatureOn(_ tab: PrefsTab) -> Bool? {
+        switch tab {
+        case .appSwitcher:  return preferencesStore.appSwitcher.enabled
+        case .edgeControls: return preferencesStore.edgeControls.enabled
+        case .trackPoint:   return preferencesStore.trackPoint.enabled
+        case .surfaceFeel:  return preferencesStore.surfaceFeel.enabled
+        default:            return nil
+        }
+    }
+
     /// Engine status pinned under the sidebar — visible from every tab.
     private var sidebarStatus: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let ready = engineBridge.isEnabled && preferencesStore.accessibilityGranted
+        return VStack(alignment: .leading, spacing: 8) {
             Divider()
-            Toggle(isOn: $engineBridge.isEnabled) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(engineBridge.isEnabled && preferencesStore.accessibilityGranted ? .green : .orange)
-                        .frame(width: 8, height: 8)
+            HStack(spacing: 8) {
+                Image(systemName: ready ? "hand.draw.fill" : (engineBridge.isEnabled ? "exclamationmark.triangle.fill" : "pause.circle.fill"))
+                    .foregroundStyle(ready ? Color.accentColor : (engineBridge.isEnabled ? Color.orange : Color.secondary))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
                     Text(engineBridge.isEnabled
-                         ? (preferencesStore.accessibilityGranted ? "Gestures active" : "Needs permission")
-                         : "Gestures paused")
-                        .font(.callout)
+                         ? (preferencesStore.accessibilityGranted ? "Glide is on" : "Needs permission")
+                         : "Glide is paused")
+                        .font(.callout.weight(.medium))
+                    Text("\(preferencesStore.rules.filter(\.isActive).count) gestures active")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
+                Spacer()
+                Toggle("Enable Gestures", isOn: $engineBridge.isEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 10)

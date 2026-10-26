@@ -73,6 +73,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
 private struct OnboardingView: View {
     var onFinish: () -> Void
     @State private var page = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let pageCount = 4
 
     var body: some View {
@@ -86,15 +87,15 @@ private struct OnboardingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                    removal: .move(edge: .leading).combined(with: .opacity)))
+            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                                              removal: .move(edge: .leading).combined(with: .opacity)))
             .id(page)
 
             footer
         }
         .frame(width: 540, height: 600)
         .background(.regularMaterial)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: page)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.9), value: page)
     }
 
     // MARK: Pages
@@ -108,19 +109,19 @@ private struct OnboardingView: View {
                 .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
 
             Text("Welcome to Glide")
-                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
             Text("Your trackpad, but with superpowers.")
                 .font(.title3)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 14) {
-                featureRow(icon: "hand.draw.fill", color: .blue,
+                featureRow(icon: "hand.draw.fill",
                            title: "Custom gestures",
                            detail: "Swipe, click, or force-click with 3, 4, or 5 fingers.")
-                featureRow(icon: "bolt.fill", color: .orange,
+                featureRow(icon: "bolt.fill",
                            title: "Instant actions",
                            detail: "Snap windows, switch apps, take screenshots, and more.")
-                featureRow(icon: "slider.horizontal.3", color: .purple,
+                featureRow(icon: "slider.horizontal.3",
                            title: "Fully tunable",
                            detail: "Per-app rules, modifier keys, speed, and sensitivity.")
             }
@@ -138,10 +139,11 @@ private struct OnboardingView: View {
         VStack(spacing: 16) {
             Spacer(minLength: 24)
             Text("Learn the moves")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("These starter gestures are set up for you.\nEvery one of them can be changed in Preferences.")
+                .font(.system(.title, design: .rounded, weight: .bold))
+            Text("These starter gestures are set up for you. Every one of them can be changed in Preferences.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: 380)
 
             TrackpadDemoView()
                 .padding(.top, 4)
@@ -161,19 +163,20 @@ private struct OnboardingView: View {
                     Image(systemName: "wifi")
                     Image(systemName: "battery.75")
                     Image(systemName: "hand.draw")
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.accentColor)
                         .padding(5)
                         .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
                     Image(systemName: "magnifyingglass")
                 }
-                .font(.system(size: 13))
+                .accessibilityHidden(true)
             }
 
             Text("Glide lives in your menu bar")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("Click the hand icon any time to open Preferences,\npause gestures, or quit.")
+                .font(.system(.title, design: .rounded, weight: .bold))
+            Text("Click the hand icon any time to open Preferences, pause gestures, or quit.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: 360)
 
             VStack(alignment: .leading, spacing: 10) {
                 tipRow("Try it now: swipe up with 3 fingers for Mission Control.")
@@ -196,13 +199,8 @@ private struct OnboardingView: View {
 
             Spacer()
 
-            HStack(spacing: 8) {
-                ForEach(0..<pageCount, id: \.self) { i in
-                    Circle()
-                        .fill(i == page ? Color.accentColor : Color.secondary.opacity(0.3))
-                        .frame(width: 7, height: 7)
-                }
-            }
+            PageDots(count: pageCount, current: page)
+                .accessibilityLabel("Step \(page + 1) of \(pageCount)")
 
             Spacer()
 
@@ -220,12 +218,13 @@ private struct OnboardingView: View {
 
     // MARK: Bits
 
-    private func featureRow(icon: String, color: Color, title: String, detail: String) -> some View {
+    private func featureRow(icon: String, title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon)
                 .font(.title2)
-                .foregroundStyle(color)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 32)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
@@ -236,7 +235,8 @@ private struct OnboardingView: View {
     private func tipRow(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "sparkle")
-                .foregroundStyle(.yellow)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
                 .font(.caption)
                 .padding(.top, 3)
             Text(text).font(.callout)
@@ -259,13 +259,14 @@ private struct PermissionStepView: View {
             Spacer()
             Image(systemName: granted ? "checkmark.shield.fill" : "hand.raised.fill")
                 .font(.system(size: 56))
-                .foregroundStyle(granted ? .green : .orange)
+                .foregroundStyle(granted ? Color.accentColor : Color.orange)
+                .accessibilityHidden(true)
 
             Text(granted ? "You're all set" : "One permission needed")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .bold))
 
             Text(granted
-                 ? "Glide can now see your trackpad gestures.\nHit Continue to learn the moves."
+                 ? "Glide can now see your trackpad gestures. Hit Continue to learn the moves."
                  : "Glide reads trackpad touches and controls windows through macOS Accessibility. Nothing leaves your Mac — there's no network access, no analytics.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -345,6 +346,7 @@ struct TrackpadDemoView: View {
     @State private var demoIndex = 0
     @State private var progress: CGFloat = 0   // 0 → 1 finger travel
     @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let tick = Timer.publish(every: 2.4, tolerance: 0.3, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -353,12 +355,7 @@ struct TrackpadDemoView: View {
         VStack(spacing: 18) {
             ZStack {
                 // Trackpad
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(.quaternary.opacity(0.5))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(.tertiary, lineWidth: 1)
-                    )
+                PadSurface(cornerRadius: 22)
 
                 // Fingers
                 fingerDots(for: demo)
@@ -370,14 +367,8 @@ struct TrackpadDemoView: View {
                 .contentTransition(.opacity)
                 .frame(height: 22)
 
-            HStack(spacing: 6) {
-                ForEach(0..<demos.count, id: \.self) { i in
-                    Capsule()
-                        .fill(i == demoIndex ? Color.accentColor : Color.secondary.opacity(0.25))
-                        .frame(width: i == demoIndex ? 18 : 6, height: 6)
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: demoIndex)
+            PageDots(count: demos.count, current: demoIndex)
+                .accessibilityHidden(true)
         }
         .onAppear { runCurrentDemo() }
         .onReceive(tick) { _ in
@@ -395,7 +386,7 @@ struct TrackpadDemoView: View {
                     .fill(Color.accentColor.gradient)
                     .frame(width: 26, height: 26)
                     .scaleEffect(pressed ? 0.78 : 1.0)
-                    .shadow(color: .accentColor.opacity(0.45), radius: pressed ? 2 : 7)
+                    .shadow(color: Color.accentColor.opacity(0.45), radius: pressed ? 2 : 7)
                     .offset(x: (CGFloat(i) - baseOffset) * spacing)
             }
         }
@@ -407,11 +398,36 @@ struct TrackpadDemoView: View {
         let demo = demos[demoIndex]
         progress = 0
         pressed = false
-        if demo.isClick {
+        if reduceMotion {
+            // Hold the end pose: the caption carries the gesture, no travel.
+            progress = demo.isClick ? 0 : 1
+            pressed = demo.isClick
+        } else if demo.isClick {
             withAnimation(.easeInOut(duration: 0.28).delay(0.5)) { pressed = true }
             withAnimation(.easeInOut(duration: 0.28).delay(1.1)) { pressed = false }
         } else {
             withAnimation(.easeInOut(duration: 1.5).delay(0.35)) { progress = 1 }
         }
+    }
+}
+
+// ─────────────────────────────────────────────
+// MARK: - Page dots
+// ─────────────────────────────────────────────
+
+/// The one step indicator: current step stretches into a lilac pill.
+private struct PageDots: View {
+    let count: Int
+    let current: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(i == current ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .frame(width: i == current ? 18 : 6, height: 6)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: current)
     }
 }

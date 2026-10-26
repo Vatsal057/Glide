@@ -3,89 +3,108 @@ import SwiftUI
 // ─────────────────────────────────────────────
 // MARK: - GesturesTab
 //
-// Master–detail: searchable, filterable gesture list on the left,
-// full editor on the right. Rules can be renamed, duplicated, deleted.
+// Every trigger → action binding in one place: trackpad gestures grouped by
+// finger count, then global keyboard shortcuts. Searchable from the toolbar,
+// filterable by finger count; the editor sits on the right.
 // ─────────────────────────────────────────────
+
+/// What the gesture list shows.
+private enum RuleFilter: Hashable {
+    case all, fingers(Int), keyboard
+}
 
 struct GesturesTab: View {
     @EnvironmentObject var store: PreferencesStore
     @State private var selectedRule: GestureRule.ID? = nil
     @State private var searchText = ""
-    @State private var fingerFilter: Int? = nil      // nil = all
+    @State private var filter: RuleFilter = .all
     @State private var renameTarget: GestureRule.ID? = nil
     @State private var renameText = ""
 
-    private var visibleGroups: [(fingers: Int, rules: [GestureRule])] {
+    private func matches(_ rule: GestureRule) -> Bool {
         let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return true }
+        return rule.displayName.lowercased().contains(q)
+            || rule.action.rawValue.lowercased().contains(q)
+            || rule.direction.rawValue.lowercased().contains(q)
+            || (rule.triggerShortcut?.displayString.lowercased().contains(q) ?? false)
+    }
+
+    private var visibleGroups: [(fingers: Int, rules: [GestureRule])] {
+        if filter == .keyboard { return [] }
         return store.rulesGroupedByFingers().compactMap { group in
-            if let f = fingerFilter, group.fingers != f { return nil }
-            let rules = q.isEmpty ? group.rules : group.rules.filter {
-                $0.displayName.lowercased().contains(q)
-                || $0.action.rawValue.lowercased().contains(q)
-                || $0.direction.rawValue.lowercased().contains(q)
-            }
+            if case .fingers(let f) = filter, group.fingers != f { return nil }
+            let rules = group.rules.filter(matches)
             return rules.isEmpty ? nil : (fingers: group.fingers, rules: rules)
         }
     }
+
+    private var visibleKeyboardRules: [GestureRule] {
+        switch filter {
+        case .all, .keyboard: return store.keyboardRules.filter(matches)
+        case .fingers:        return []
+        }
+    }
+
+    private var isEmpty: Bool { visibleGroups.isEmpty && visibleKeyboardRules.isEmpty }
 
     var body: some View {
         HSplitView {
             // ── Left: rule list ──
             VStack(spacing: 0) {
-                listHeader
+                Picker("Show", selection: $filter) {
+                    Text("All").tag(RuleFilter.all)
+                    ForEach(3...5, id: \.self) { n in
+                        Text("\(n)").tag(RuleFilter.fingers(n))
+                            .help("\(n)-finger gestures")
+                    }
+                    Image(systemName: "keyboard").tag(RuleFilter.keyboard)
+                        .help("Keyboard shortcuts")
+                        .accessibilityLabel("Keyboard shortcuts")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(10)
 
                 List(selection: $selectedRule) {
                     ForEach(visibleGroups, id: \.fingers) { group in
-                        Section {
+                        Section("\(group.fingers) Fingers") {
                             ForEach(group.rules) { rule in
                                 RuleRow(rule: rule)
                                     .tag(rule.id)
-                                    .contextMenu {
-                                        Button("Rename…") { beginRename(rule) }
-                                        Button("Duplicate") {
-                                            if let newID = store.duplicateRule(rule.id) { selectedRule = newID }
-                                        }
-                                        Divider()
-                                        Button("Delete", role: .destructive) {
-                                            if selectedRule == rule.id { selectedRule = nil }
-                                            store.removeRule(rule.id)
-                                        }
-                                    }
+                                    .contextMenu { contextMenu(for: rule) }
                             }
-                        } header: {
-                            Label("\(group.fingers) Fingers", systemImage: "hand.raised")
-                                .font(.caption.bold())
+                        }
+                    }
+                    if !visibleKeyboardRules.isEmpty {
+                        Section("Keyboard Shortcuts") {
+                            ForEach(visibleKeyboardRules) { rule in
+                                RuleRow(rule: rule)
+                                    .tag(rule.id)
+                                    .contextMenu { contextMenu(for: rule) }
+                            }
                         }
                     }
                 }
                 .listStyle(.inset)
-
-                if visibleGroups.isEmpty {
-                    listEmptyState
+                .overlay {
+                    if isEmpty { listEmptyState }
                 }
 
                 Divider()
 
                 HStack {
-                    Button {
-                        let id = store.addRule()
-                        searchText = ""; fingerFilter = nil
-                        selectedRule = id
-                    } label: {
-                        Label("Add Gesture", systemImage: "plus")
-                    }
-                    .buttonStyle(.plain)
-                    .padding(8)
-
+                    addMenu
                     Spacer()
-
                     Text("\(store.rules.filter(\.isActive).count) active · \(store.rules.filter { !$0.isDraft }.count) total")
                         .foregroundStyle(.secondary)
                         .font(.caption)
-                        .padding(8)
+                        .monospacedDigit()
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
-            .frame(minWidth: 320, maxWidth: 400)
+            .frame(minWidth: 300, idealWidth: 340, maxWidth: 420)
 
             // ── Right: rule editor ──
             Group {
@@ -99,11 +118,14 @@ struct GesturesTab: View {
                     })
                     .id(id)
                 } else {
-                    editorEmptyState
+                    EmptyHint(symbol: "hand.draw",
+                              title: "No Gesture Selected",
+                              message: "Pick a gesture or shortcut on the left, or add a new one.")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .searchable(text: $searchText, placement: .toolbar, prompt: "Search gestures")
         .alert("Rename Gesture", isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } }
@@ -119,215 +141,143 @@ struct GesturesTab: View {
         }
     }
 
+    private var addMenu: some View {
+        Menu {
+            Button("Trackpad Gesture") { addGesture() }
+            Button("Keyboard Shortcut") { addShortcut() }
+        } label: {
+            Label(filter == .keyboard ? "Add Shortcut" : "Add Gesture", systemImage: "plus")
+        } primaryAction: {
+            if filter == .keyboard { addShortcut() } else { addGesture() }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private func addGesture() {
+        let id = store.addRule()
+        searchText = ""; filter = .all
+        selectedRule = id
+    }
+
+    private func addShortcut() {
+        searchText = ""
+        selectedRule = store.addHotkey()
+    }
+
+    @ViewBuilder
+    private func contextMenu(for rule: GestureRule) -> some View {
+        Button("Rename…") { beginRename(rule) }
+        Button("Duplicate") {
+            if let newID = store.duplicateRule(rule.id) { selectedRule = newID }
+        }
+        Divider()
+        Button("Delete", role: .destructive) {
+            if selectedRule == rule.id { selectedRule = nil }
+            store.removeRule(rule.id)
+        }
+    }
+
     private func beginRename(_ rule: GestureRule) {
         renameText = rule.name ?? ""
         renameTarget = rule.id
     }
 
-    // MARK: List chrome
-
-    private var listHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Search gestures", text: $searchText)
-                    .textFieldStyle(.plain)
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(6)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
-
-            Picker("", selection: $fingerFilter) {
-                Text("All").tag(Int?.none)
-                Text("3").tag(Int?.some(3))
-                Text("4").tag(Int?.some(4))
-                Text("5").tag(Int?.some(5))
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        }
-        .padding(10)
-    }
-
     private var listEmptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: searchText.isEmpty ? "hand.draw" : "magnifyingglass")
-                .font(.title)
-                .foregroundStyle(.secondary)
-            Text(searchText.isEmpty ? "No gestures yet" : "No matches")
-                .font(.headline)
-            Text(searchText.isEmpty
-                 ? "Click Add Gesture to create your first one."
-                 : "Try a different search or filter.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var editorEmptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "hand.draw")
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text("No Gesture Selected")
-                .font(.title2)
-            Text("Select a gesture from the list or click + to add one.")
-                .foregroundStyle(.secondary)
+        Group {
+            if !searchText.isEmpty {
+                EmptyHint(symbol: "magnifyingglass", title: "No Matches",
+                          message: "Try a different search or filter.")
+            } else if filter == .keyboard {
+                EmptyHint(symbol: "keyboard", title: "No Keyboard Shortcuts",
+                          message: "Add a global shortcut to run any Glide action from anywhere.")
+            } else {
+                EmptyHint(symbol: "hand.draw", title: "No Gestures Yet",
+                          message: "Click Add Gesture to create your first one.")
+            }
         }
     }
 }
 
 // MARK: - Rule Row
 
-struct TriggerBadge: View {
-    let rule: GestureRule
-    
-    private var directionIcon: String { rule.direction.iconName }
-    
-    private var modifierSymbol: String? {
-        guard rule.modifierFilter.requiresModifierHeld else { return nil }
-        switch rule.modifierFilter {
-        case .shiftHeld: return "⇧"
-        case .controlHeld: return "⌃"
-        case .optionHeld: return "⌥"
-        case .commandHeld: return "⌘"
-        default: return nil
-        }
-    }
-    
-    var body: some View {
-        HStack(spacing: 6) {
-            if let mod = modifierSymbol {
-                Text(mod)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .frame(minWidth: 22, minHeight: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                            .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
-                    )
-            }
-            
-            HStack(spacing: 4) {
-                if rule.isKeyboardBinding {
-                    if let shortcut = rule.triggerShortcut {
-                        Text(shortcut.displayString)
-                            .font(.system(size: 11, weight: .bold))
-                    } else {
-                        Text("Not Set")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                } else {
-                    Image(systemName: directionIcon)
-                        .font(.system(size: 11, weight: .bold))
-                    Text(rule.direction.rawValue)
-                        .font(.system(size: 11, weight: .bold))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(Color.accentColor.opacity(0.15))
-            )
-            .foregroundStyle(Color.accentColor)
-        }
-    }
-}
-
 struct RuleRow: View {
     let rule: GestureRule
     @EnvironmentObject var store: PreferencesStore
 
-    private var subtitle: String {
+    private var modifierSymbol: String? {
+        switch rule.modifierFilter {
+        case .shiftHeld:   return "⇧"
+        case .controlHeld: return "⌃"
+        case .optionHeld:  return "⌥"
+        case .commandHeld: return "⌘"
+        default:           return nil
+        }
+    }
+
+    /// "⇧ Swipe Up · Fast · Safari" — the whole trigger in one readable line.
+    private var triggerLine: String {
         var parts: [String] = []
-        if rule.direction == .forceClick && rule.zone != .any {
-            parts.append(rule.zone.rawValue)
+        if rule.isKeyboardBinding {
+            parts.append(rule.triggerShortcut?.displayString ?? "No shortcut set")
+        } else {
+            parts.append([modifierSymbol, rule.direction.rawValue].compactMap { $0 }.joined(separator: " "))
+            if rule.direction == .forceClick && rule.zone != .any { parts.append(rule.zone.rawValue) }
+            if rule.direction.hasSpeed && rule.speed != .any { parts.append(rule.speed.rawValue.capitalized) }
         }
-        if rule.direction.hasSpeed && rule.speed != .any {
-            parts.append(rule.speed.rawValue)
-        }
-        if rule.appFilter != nil {
-            parts.append(store.appFilterLabel(for: rule.appFilter))
-        }
+        if rule.appFilter != nil { parts.append(store.appFilterLabel(for: rule.appFilter)) }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            TriggerBadge(rule: rule)
-                .frame(width: 125, alignment: .leading)
-            
-            Image(systemName: "arrow.right")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.tertiary)
-            
-            HStack(spacing: 8) {
-                Image(systemName: rule.action.iconName)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 20)
-                    .font(.system(size: 14))
+        HStack(spacing: 10) {
+            Image(systemName: rule.action.iconName)
+                .font(.body.weight(.medium))
+                .foregroundStyle(rule.isActive ? Color.accentColor : Color.secondary)
+                .frame(width: 28, height: 28)
+                .background((rule.isActive ? Color.accentColor : Color.secondary).opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(rule.displayName)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(rule.displayName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                HStack(spacing: 4) {
+                    if !rule.isKeyboardBinding {
+                        Image(systemName: rule.direction.iconName)
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
                     }
+                    Text(triggerLine)
+                        .lineLimit(1)
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
-                if store.isRuleShadowed(rule) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.caption)
-                        .help("Overridden by another gesture with the same trigger")
-                }
-                if !rule.isActive {
-                    Image(systemName: "pause.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                        .help(rule.isDraft ? "Not configured yet" : (!rule.isEnabled ? "Disabled" : "Inactive"))
-                }
-
-                Toggle("", isOn: Binding(
-                    get: { rule.isEnabled },
-                    set: { newValue in
-                        var updated = rule
-                        updated.isEnabled = newValue
-                        store.updateRule(updated)
-                    }
-                ))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
-                .help(rule.isEnabled ? "Disable gesture" : "Enable gesture")
+            if store.isRuleShadowed(rule) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("Overridden by another gesture with the same trigger")
+                    .accessibilityLabel("Overridden by another gesture")
+            } else if rule.isDraft {
+                Text("Not set up")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !rule.isEnabled {
+                Text("Off")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 4)
-        .opacity(rule.isActive ? 1 : 0.55)
+        .padding(.vertical, 3)
+        .opacity(rule.isActive ? 1 : 0.6)
     }
 }
+
 
 // MARK: - Rule Editor
 
@@ -367,7 +317,7 @@ struct RuleEditor: View {
 
     private var reservedBanner: String? {
         guard store.appSwitcher.enabled else { return nil }
-        return "Plain 3-finger swipes left/right are reserved for App Switcher. Use a modifier key (e.g. Shift) here to assign a different action on the same swipe."
+        return "3-finger left/right swipes belong to App Switcher. Hold a modifier key to use them here."
     }
 
     var body: some View {
@@ -376,9 +326,12 @@ struct RuleEditor: View {
             // ── Header toolbar ──
             HStack(spacing: 12) {
                 Image(systemName: rule.action.iconName)
-                    .font(.title2)
+                    .font(.title3.weight(.medium))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 26)
+                    .frame(width: 36, height: 36)
+                    .background(Color.accentColor.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
                     TextField(autoName, text: Binding(
@@ -414,12 +367,14 @@ struct RuleEditor: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Duplicate gesture")
+                .accessibilityLabel("Duplicate gesture")
 
                 Button(role: .destructive) { onDelete() } label: {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
                 .help("Delete gesture")
+                .accessibilityLabel("Delete gesture")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -430,14 +385,17 @@ struct RuleEditor: View {
             if let banner = reservedBanner,
                store.isDirectionReservedByAppSwitcher(fingers: rule.fingers, direction: rule.direction,
                                                       modifierFilter: rule.modifierFilter) {
-                HStack(spacing: 8) {
-                    Image(systemName: "rectangle.2.swap").foregroundStyle(.orange)
-                    Text(banner).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "rectangle.2.swap")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text(banner).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.07))
+                .background(Color.accentColor.opacity(0.08))
                 Divider()
             }
 
@@ -448,7 +406,7 @@ struct RuleEditor: View {
                         .padding(.vertical, 12)
                 }
                 .frame(maxWidth: .infinity)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
+                .background(Color.primary.opacity(0.03))
                 Divider()
             }
 

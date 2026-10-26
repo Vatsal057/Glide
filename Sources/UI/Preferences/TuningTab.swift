@@ -16,174 +16,91 @@ struct TuningTab: View {
     @State private var selectedPressureFingers: Int = 3
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        PreferencesPage(symbol: "slider.horizontal.3",
+                        title: "Tuning",
+                        summary: "How gestures feel under your fingers.") {
 
-                presetsCard
+            presetsCard
 
-                TuningSection(title: "Swipes", icon: "hand.draw") {
-                    FriendlySlider(
-                        title: "Sensitivity",
-                        subtitle: "How far your fingers travel before a swipe counts.",
-                        leftLabel: "Deliberate", rightLabel: "Featherlight",
-                        value: mapped(\.initialThreshold, range: (0.035, 0.006))
-                    )
-                    Divider().padding(.horizontal, 12)
-                    FriendlySlider(
-                        title: "Diagonal strictness",
-                        subtitle: "Stricter means a swipe must be clearly up, down, left, or right — sloppy diagonals are ignored.",
-                        leftLabel: "Easygoing", rightLabel: "Strict",
-                        value: mapped(\.swipeAngleTolerance, range: (45, 25))
-                    )
-                    AngleToleranceCompass(angleDegrees: Double(store.tuning.swipeAngleTolerance))
-                        .frame(height: 180)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
+            Section("Feel") {
+                FriendlySlider(
+                    title: "Swipe sensitivity",
+                    info: "How far your fingers travel before a swipe counts.",
+                    leftLabel: "Deliberate", rightLabel: "Light",
+                    value: mapped(\.initialThreshold, range: (0.035, 0.006))
+                )
+                FriendlySlider(
+                    title: "Accident protection",
+                    info: "Stops pinches, zooms, and resting fingers from being read as swipes. Raise it if gestures fire by accident; lower it if real swipes get ignored.",
+                    leftLabel: "Low", rightLabel: "High",
+                    value: protectionBinding
+                )
+                FriendlySlider(
+                    title: "Repeat speed",
+                    info: "For continuous gestures like volume or brightness: how quickly the action repeats as you keep swiping.",
+                    leftLabel: "Relaxed", rightLabel: "Rapid",
+                    value: repeatRateBinding
+                )
+            }
+
+            Section("Clicks") {
+                Picker("Fingers", selection: $selectedPressureFingers) {
+                    Text("3").tag(3)
+                    Text("4").tag(4)
+                    Text("5").tag(5)
                 }
+                .pickerStyle(.segmented)
 
-                TuningSection(title: "Accident Protection", icon: "hand.raised.slash") {
-                    FriendlySlider(
-                        title: "Protection level",
-                        subtitle: "Stops zooms, pinches, and resting fingers from being mistaken for swipes. Turn it up if gestures fire when you don't mean them to; turn it down if your real swipes get ignored.",
-                        leftLabel: "Off-ish", rightLabel: "Paranoid",
-                        value: protectionBinding
-                    )
+                FriendlySlider(
+                    title: "Click firmness",
+                    info: "How hard to press before a multi-finger click fires. All the way left is the trackpad's normal click.",
+                    leftLabel: "Normal", rightLabel: "Firm",
+                    value: friendlyClickPressureBinding(fingers: selectedPressureFingers)
+                )
+                FriendlySlider(
+                    title: "Force click depth",
+                    info: "How deep a force click must press. The middle is close to the macOS default.",
+                    leftLabel: "Light", rightLabel: "Deep",
+                    value: friendlyForcePressureBinding(fingers: selectedPressureFingers)
+                )
+            }
+
+            Section("Trackpad Edges") {
+                TrackpadPreview(
+                    edgeLeft:   store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.left) : 0,
+                    edgeRight:  store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.right) : 0,
+                    edgeTop:    store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.top) : 0,
+                    edgeBottom: store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.bottom) : 0,
+                    forceLeft:  Double(store.tuning.forceClickMargin.left),
+                    forceRight: Double(store.tuning.forceClickMargin.right),
+                    forceTop:   Double(store.tuning.forceClickMargin.top),
+                    forceBottom: Double(store.tuning.forceClickMargin.bottom)
+                )
+                .frame(height: 180)
+                .padding(.vertical, 4)
+
+                Toggle(isOn: tuningBinding(\.edgeMarginEnabled)) {
+                    RowLabel(title: "Ignore touches at the edges",
+                             info: "Helps when your palm or thumb brushes the rim. Fingers that start inside keep working.")
                 }
-
-                TuningSection(title: "Swipe Speed", icon: "speedometer") {
-                    explainer("Only matters for gestures you've set to trigger on a Fast or Slow swipe.")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Picker("Detection method", selection: speedLogicBinding) {
-                            Text("Simple").tag(SpeedLogic.simple)
-                            Text("Classic").tag(SpeedLogic.classic)
-                        }
-                        .pickerStyle(.segmented)
-                        Text(store.tuning.speedLogic == .simple
-                             ? "Simple: one average-speed reading decides the tier. Predictable and consistent."
-                             : "Classic: reads peak speed, acceleration, and timing. Snappier flicks, more nuanced but less consistent.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
-                    Divider().padding(.horizontal, 12)
+                if store.tuning.edgeMarginEnabled {
                     FriendlySlider(
-                        title: "Flick detection",
-                        subtitle: "How easily a quick flick counts as a “fast” swipe.",
-                        leftLabel: "Needs a real flick", rightLabel: "Easily fast",
-                        value: mapped(\.fastVelocityThreshold, range: (0.016, 0.005))
+                        title: "Edge size",
+                        leftLabel: "Thin", rightLabel: "Wide",
+                        value: edgeSizeBinding
                     )
-                    Divider().padding(.horizontal, 12)
-                    FriendlySlider(
-                        title: "Slow swipe detection",
-                        subtitle: "How gentle a swipe can be and still count as “slow”.",
-                        leftLabel: "Very gentle only", rightLabel: "Easily slow",
-                        value: mapped(\.slowVelocityThreshold, range: 0.002...0.007)
-                    )
-                }
-
-                TuningSection(title: "Repeating Gestures", icon: "repeat") {
-                    explainer("For continuous gestures — ones that keep firing while you hold and swipe, like volume or brightness.")
-                    FriendlySlider(
-                        title: "Repeat rate",
-                        subtitle: "How rapidly the action repeats as you keep swiping.",
-                        leftLabel: "Relaxed", rightLabel: "Rapid-fire",
-                        value: repeatRateBinding
-                    )
-                }
-
-                TuningSection(title: "Click Pressure", icon: "hand.tap") {
-                    explainer("Customize how hard to press for multi-finger normal clicks and force clicks.")
-                    Picker("Finger count", selection: $selectedPressureFingers) {
-                        Text("3 Fingers").tag(3)
-                        Text("4 Fingers").tag(4)
-                        Text("5 Fingers").tag(5)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
-
-                    Divider().padding(.horizontal, 12).padding(.top, 4)
-
-                    FriendlySlider(
-                        title: "\(selectedPressureFingers)-finger click trigger pressure",
-                        subtitle: store.tuning.clickThreshold(fingers: selectedPressureFingers) <= 0.001
-                            ? "Stock click: triggers immediately on the physical trackpad click."
-                            : String(format: "Firmness: %.0f%% (waits until pressed with %.2f force).",
-                                     store.tuning.clickThreshold(fingers: selectedPressureFingers) * 100,
-                                     store.tuning.clickThreshold(fingers: selectedPressureFingers)),
-                        leftLabel: "Stock (Instant)", rightLabel: "Firm (100%)",
-                        value: friendlyClickPressureBinding(fingers: selectedPressureFingers)
-                    )
-
-                    Divider().padding(.horizontal, 12)
-
-                    FriendlySlider(
-                        title: "\(selectedPressureFingers)-finger force click pressure",
-                        subtitle: String(format: "Deep press trigger level: %.2f (1.00 is macOS default deep press).",
-                                         store.tuning.forceThreshold(fingers: selectedPressureFingers)),
-                        leftLabel: "Hair-Trigger", rightLabel: "Heavy Press",
-                        value: friendlyForcePressureBinding(fingers: selectedPressureFingers)
-                    )
-                }
-
-                TuningSection(title: "Trackpad Regions", icon: "rectangle.inset.filled") {
-                    Toggle("Ignore touches that start near the edges", isOn: tuningBinding(\.edgeMarginEnabled))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-
-                    if store.tuning.edgeMarginEnabled {
-                        explainer("Helps when your palm or thumb brushes the trackpad rim. Fingers already inside keep working normally.")
-                        FriendlySlider(
-                            title: "Dead zone size",
-                            subtitle: "Set each edge separately under Advanced.",
-                            leftLabel: "Sliver", rightLabel: "Wide",
-                            value: edgeSizeBinding
-                        )
-                    }
-
-                    Divider().padding(.horizontal, 12).padding(.vertical, 4)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Force-Click Zones")
-                            .font(.body.weight(.medium))
-                        Text("Define the size of the corner/edge zones for zoned force-clicks.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-
-                    marginSlider(label: "Left Zone",   keyPath: \.forceClickMargin.left, range: 15...45, hint: "Left force-click zone reach.")
-                    marginSlider(label: "Right Zone",  keyPath: \.forceClickMargin.right, range: 15...45, hint: "Right force-click zone reach.")
-                    marginSlider(label: "Top Zone",    keyPath: \.forceClickMargin.top, range: 15...45, hint: "Top force-click zone reach.")
-                    marginSlider(label: "Bottom Zone", keyPath: \.forceClickMargin.bottom, range: 15...45, hint: "Bottom force-click zone reach.")
-
-                    TrackpadPreview(
-                        edgeLeft:   store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.left) : 0,
-                        edgeRight:  store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.right) : 0,
-                        edgeTop:    store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.top) : 0,
-                        edgeBottom: store.tuning.edgeMarginEnabled ? Double(store.tuning.edgeMargin.bottom) : 0,
-                        forceLeft:  Double(store.tuning.forceClickMargin.left),
-                        forceRight: Double(store.tuning.forceClickMargin.right),
-                        forceTop:   Double(store.tuning.forceClickMargin.top),
-                        forceBottom: Double(store.tuning.forceClickMargin.bottom)
-                    )
-                    .frame(height: 170)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                }
-
-                advancedSection
-
-                HStack {
-                    Spacer()
-                    Button("Reset All to Defaults") {
-                        withAnimation { store.resetTuning() }
-                    }
-                    .buttonStyle(.bordered)
                 }
             }
-            .padding()
+
+            Section {
+                Toggle("Show advanced settings", isOn: $showAdvanced.animation(.easeOut(duration: 0.2)))
+            }
+
+            if showAdvanced {
+                advancedSections
+            }
+
+            ResetSection(title: "Reset to Defaults") { store.resetTuning() }
         }
     }
 
@@ -200,7 +117,7 @@ struct TuningTab: View {
     private var presets: [Preset] {
         [
             Preset(name: "Relaxed", icon: "leaf",
-                   blurb: "Easy to trigger, forgiving of sloppy swipes.",
+                   blurb: "Forgiving",
                    apply: { t in
                        t.initialThreshold = 0.010
                        t.swipeCoherenceThreshold = 0.20
@@ -211,7 +128,7 @@ struct TuningTab: View {
                    },
                    matches: { t in abs(t.initialThreshold - 0.010) < 0.0015 && t.candidateFrames == 2 }),
             Preset(name: "Balanced", icon: "circle.lefthalf.filled",
-                   blurb: "The default. Works for most hands.",
+                   blurb: "Recommended",
                    apply: { t in
                        t.initialThreshold = 0.014
                        t.swipeCoherenceThreshold = 0.30
@@ -222,7 +139,7 @@ struct TuningTab: View {
                    },
                    matches: { t in abs(t.initialThreshold - 0.014) < 0.0015 && t.candidateFrames == 3 && abs(t.pinchSpreadThreshold - 0.015) < 0.004 }),
             Preset(name: "Precise", icon: "scope",
-                   blurb: "Only deliberate, clean gestures fire.",
+                   blurb: "Deliberate",
                    apply: { t in
                        t.initialThreshold = 0.020
                        t.swipeCoherenceThreshold = 0.45
@@ -236,42 +153,42 @@ struct TuningTab: View {
     }
 
     private var presetsCard: some View {
-        TuningSection(title: "Quick Setup", icon: "wand.and.stars") {
+        Section {
             HStack(spacing: 10) {
                 ForEach(presets, id: \.name) { preset in
                     let active = preset.matches(store.tuning)
                     Button {
-                        withAnimation { store.updateTuning(preset.apply) }
+                        withAnimation(.easeOut(duration: 0.2)) { store.updateTuning(preset.apply) }
                     } label: {
                         VStack(spacing: 6) {
                             Image(systemName: preset.icon)
-                                .font(.title3)
+                                .font(.title2)
+                                .foregroundStyle(active ? Color.accentColor : Color.secondary)
                             Text(preset.name)
                                 .font(.headline)
                             Text(preset.blurb)
                                 .font(.caption)
-                                .foregroundStyle(active ? Color.white.opacity(0.85) : Color.secondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, minHeight: 96)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity)
                         .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(active ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(.quaternary.opacity(0.5)))
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
                         )
-                        .foregroundStyle(active ? .white : .primary)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(active ? Color.accentColor : Color.primary.opacity(0.08),
+                                              lineWidth: active ? 1.5 : 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .help(preset.blurb)
+                    .accessibilityAddTraits(active ? [.isSelected] : [])
                 }
             }
-            .padding(10)
-            Text("Pick a starting point — every slider below fine-tunes from there.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+            .padding(.vertical, 4)
         }
     }
 
@@ -396,225 +313,156 @@ struct TuningTab: View {
         )
     }
 
-    /// One finger count's click or force-click threshold.
-    private func pressureBinding(fingers: Int, force: Bool) -> Binding<Float> {
-        let i = ClickPressure.index(fingers: fingers)
-        return Binding<Float>(
-            get: { force ? store.tuning.forceThreshold(fingers: fingers) : store.tuning.clickThreshold(fingers: fingers) },
-            set: { v in
-                store.updateTuning { t in
-                    if force { t.forcePressure[i] = v } else { t.clickPressure[i] = v }
-                }
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func explainer(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-    }
-
     // MARK: - Advanced
 
-    private var advancedSection: some View {
-        DisclosureGroup(isExpanded: $showAdvanced) {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 0) {
-                    SliderRow(label: "Initial Threshold", value: tuningBinding(\.initialThreshold),
-                              range: 0.005...0.05, format: "%.3f",
-                              hint: "How far fingers must travel before registering as a swipe.")
-                    SliderRow(label: "Fast Velocity Threshold", value: tuningBinding(\.fastVelocityThreshold),
-                              range: 0.004...0.02, format: "%.3f",
-                              hint: "Base threshold for flick intent.")
-                    SliderRow(label: "Slow Velocity Threshold", value: tuningBinding(\.slowVelocityThreshold),
-                              range: 0.001...0.008, format: "%.3f",
-                              hint: "Base threshold for controlled slow intent.")
-                    SliderRow(label: "Angle Tolerance", value: tuningBinding(\.swipeAngleTolerance),
-                              range: 20...45, format: "%.0f°",
-                              hint: "Half-width of the direction cone. Lower = stricter.")
-                    StepperRow(label: "Candidate Frames", value: tuningBinding(\.candidateFrames),
-                               range: 1...12, hint: "Frames analyzed before committing to a swipe.")
-                    SliderRow(label: "Pinch Spread Threshold", value: tuningBinding(\.pinchSpreadThreshold),
-                              range: 0.005...0.2, format: "%.3f",
-                              hint: "Total finger-spread change that cancels a swipe as a pinch.")
-                    SliderRow(label: "Pinch Frame Spread", value: tuningBinding(\.pinchFrameSpreadThreshold),
-                              range: 0.003...0.1, format: "%.3f",
-                              hint: "Per-frame spread change that cancels instantly.")
-                    SliderRow(label: "Swipe Coherence", value: tuningBinding(\.swipeCoherenceThreshold),
-                              range: 0.1...1.0, format: "%.2f",
-                              hint: "How uniformly fingers must move. 1.0 = perfectly aligned.")
-                    SliderRow(label: "Tap & Hold Duration", value: tuningBinding(\.tapHoldDuration),
-                              range: 0.3...3.0, format: "%.2fs",
-                              hint: "How long fingers must rest motionless to fire a Tap & Hold.")
-
-                    SliderRow(label: "Continuous Step", value: tuningBinding(\.continuousStepThreshold),
-                              range: 0.005...0.08, format: "%.3f",
-                              hint: "Distance per repeat of a continuous action.")
-                    SliderRow(label: "Continuous Debounce", value: tuningBinding(\.continuousDebounce),
-                              range: 0.0...0.25, format: "%.2fs",
-                              hint: "Minimum time between repeats.")
-                    if store.tuning.edgeMarginEnabled {
-                        marginSlider(label: "Left Edge",   keyPath: \.edgeMargin.left)
-                        marginSlider(label: "Right Edge",  keyPath: \.edgeMargin.right)
-                        marginSlider(label: "Top Edge",    keyPath: \.edgeMargin.top)
-                        marginSlider(label: "Bottom Edge", keyPath: \.edgeMargin.bottom)
-                    }
-
-                    ForEach(ClickPressure.fingerCounts, id: \.self) { fingers in
-                        SliderRow(label: "\(fingers)-Finger Click Pressure",
-                                  value: pressureBinding(fingers: fingers, force: false),
-                                  range: ClickPressure.clickRange, format: "%.2f",
-                                  hint: "0.00 = stock physical click point.")
-                        SliderRow(label: "\(fingers)-Finger Force Click Pressure",
-                                  value: pressureBinding(fingers: fingers, force: true),
-                                  range: ClickPressure.forceRange, format: "%.2f",
-                                  hint: "1.00 = stock deep-press threshold.")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-        } label: {
-            Label("Advanced — raw values", systemImage: "gearshape.2")
-                .font(.headline)
-        }
-    }
-
-    /// Margin stored as fraction 0.0–0.20, slider displays 0–20 %.
     @ViewBuilder
-    private func marginSlider(label: String, keyPath: WritableKeyPath<GestureTuning, Float>, range: ClosedRange<Double> = 0...20, hint: String = "Ignore touches starting in this edge zone.") -> some View {
-        let percentBinding = Binding<Double>(
-            get: { Double(store.tuning[keyPath: keyPath]) * 100 },
-            set: { newValue in store.updateTuning { $0[keyPath: keyPath] = Float(newValue / 100) } }
-        )
-        SliderRow(
-            label: label,
-            value: percentBinding,
-            range: range,
-            format: "%.0f%%",
-            hint: hint
-        )
-    }
-}
+    private var advancedSections: some View {
+        Section("Direction") {
+            FriendlySlider(
+                title: "Diagonal strictness",
+                info: "Stricter means a swipe must be clearly up, down, left, or right. Sloppy diagonals are ignored.",
+                leftLabel: "Easygoing", rightLabel: "Strict",
+                value: mapped(\.swipeAngleTolerance, range: (45, 25))
+            )
+            AngleToleranceCompass(angleDegrees: Double(store.tuning.swipeAngleTolerance))
+                .frame(height: 160)
+                .accessibilityLabel("Direction cones, \(Int(store.tuning.swipeAngleTolerance)) degrees either side")
+        }
 
-// MARK: - Friendly Slider
+        Section("Swipe Speed") {
+            Picker(selection: speedLogicBinding) {
+                Text("Simple").tag(SpeedLogic.simple)
+                Text("Classic").tag(SpeedLogic.classic)
+            } label: {
+                RowLabel(title: "Detection",
+                         info: "Only matters for gestures set to Fast or Slow.\n\nSimple: one average-speed reading. Predictable.\nClassic: peak speed, acceleration, and timing. Snappier, less consistent.")
+            }
+            .pickerStyle(.segmented)
+            FriendlySlider(
+                title: "Fast swipes",
+                info: "How easily a quick flick counts as Fast.",
+                leftLabel: "Real flick", rightLabel: "Easy",
+                value: mapped(\.fastVelocityThreshold, range: (0.016, 0.005))
+            )
+            FriendlySlider(
+                title: "Slow swipes",
+                info: "How gentle a swipe can be and still count as Slow.",
+                leftLabel: "Very gentle", rightLabel: "Easy",
+                value: mapped(\.slowVelocityThreshold, range: 0.002...0.007)
+            )
+        }
 
-/// Plain-language 0–1 slider: a title, one sentence of context, and words
-/// instead of numbers at the ends.
-struct FriendlySlider: View {
-    let title: String
-    let subtitle: String
-    let leftLabel: String
-    let rightLabel: String
-    @Binding var value: Double
+        Section("Protection Details") {
+            FriendlySlider(
+                title: "Pinch rejection",
+                info: "How readily a swipe is cancelled when your fingers spread or close, as in a pinch or zoom.",
+                leftLabel: "Lenient", rightLabel: "Strict",
+                value: pinchRejectionBinding
+            )
+            FriendlySlider(
+                title: "Finger alignment",
+                info: "How closely all fingers must move together for a swipe to count.",
+                leftLabel: "Loose", rightLabel: "Tight",
+                value: mapped(\.swipeCoherenceThreshold, range: 0.1...1.0)
+            )
+            FriendlySlider(
+                title: "Decision time",
+                info: "How long Glide watches your fingers before deciding a swipe is real. Longer is more careful but feels slower.",
+                leftLabel: "Instant", rightLabel: "Careful",
+                value: candidateFramesBinding
+            )
+        }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.body.weight(.medium))
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Text(leftLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 90, alignment: .trailing)
-                Slider(value: $value, in: 0...1)
-                Text(rightLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 90, alignment: .leading)
+        Section("Timing") {
+            FriendlySlider(
+                title: "Tap & hold time",
+                info: "How long fingers must rest still to fire a Tap & Hold gesture.",
+                leftLabel: "Quick", rightLabel: "Long",
+                valueText: String(format: "%.1f s", store.tuning.tapHoldDuration),
+                value: secondsBinding(\.tapHoldDuration, range: 0.3...3.0)
+            )
+            FriendlySlider(
+                title: "Repeat spacing",
+                info: "For continuous gestures: how far you swipe between each repeat.",
+                leftLabel: "Wide", rightLabel: "Tight",
+                value: mapped(\.continuousStepThreshold, range: (0.08, 0.005))
+            )
+            FriendlySlider(
+                title: "Repeat pause",
+                info: "For continuous gestures: the shortest gap between repeats.",
+                leftLabel: "None", rightLabel: "Long",
+                valueText: String(format: "%.2f s", store.tuning.continuousDebounce),
+                value: secondsBinding(\.continuousDebounce, range: 0...0.25)
+            )
+        }
+
+        Section {
+            percentSlider("Left",   \.forceClickMargin.left,   range: 0.15...0.45)
+            percentSlider("Right",  \.forceClickMargin.right,  range: 0.15...0.45)
+            percentSlider("Top",    \.forceClickMargin.top,    range: 0.15...0.45)
+            percentSlider("Bottom", \.forceClickMargin.bottom, range: 0.15...0.45)
+        } header: {
+            HStack(spacing: 4) {
+                Text("Force-Click Zones")
+                InfoButton(text: "How much of the trackpad each edge zone covers, for force clicks set to a zone. Shown on the trackpad picture above.")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-}
 
-// MARK: - Tuning Section
-
-struct TuningSection<Content: View>: View {
-    let title: String
-    let icon: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-                .padding(.bottom, 2)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 0) {
-                    content()
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-// MARK: - Slider Row (advanced)
-
-struct SliderRow<T: BinaryFloatingPoint>: View {
-    let label: String
-    @Binding var value: T
-    let range: ClosedRange<T>
-    let format: String
-    let hint: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                    .frame(width: 190, alignment: .leading)
-                Slider(value: Binding(get: { Double(value) }, set: { value = T($0) }), in: Double(range.lowerBound)...Double(range.upperBound))
-                    .frame(maxWidth: 260)
-                Text(String(format: format, Double(value)))
-                    .monospacedDigit()
-                    .frame(width: 75, alignment: .trailing)
-            }
-            Text(hint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 194)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-    }
-}
-
-// MARK: - Stepper Row (advanced)
-
-struct StepperRow: View {
-    let label: String
-    @Binding var value: Int
-    let range: ClosedRange<Int>
-    let hint: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                    .frame(width: 190, alignment: .leading)
-                Stepper(value: $value, in: range) {
-                    Text("\(value)")
-                        .monospacedDigit()
-                        .frame(width: 30)
+        if store.tuning.edgeMarginEnabled {
+            Section {
+                percentSlider("Left",   \.edgeMargin.left,   range: 0...0.20)
+                percentSlider("Right",  \.edgeMargin.right,  range: 0...0.20)
+                percentSlider("Top",    \.edgeMargin.top,    range: 0...0.20)
+                percentSlider("Bottom", \.edgeMargin.bottom, range: 0...0.20)
+            } header: {
+                HStack(spacing: 4) {
+                    Text("Ignored Edges")
+                    InfoButton(text: "Set each edge separately. Touches that start in these strips are ignored.")
                 }
             }
-            Text(hint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 194)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+    }
+
+    // MARK: - Advanced bindings
+
+    /// Pinch spread and its per-frame twin move together, as the protection knob does.
+    private var pinchRejectionBinding: Binding<Double> {
+        Binding<Double>(
+            get: {
+                let t = (0.2 - Double(store.tuning.pinchSpreadThreshold)) / (0.2 - 0.005)
+                return min(max(t, 0), 1)
+            },
+            set: { t in
+                store.updateTuning { tuning in
+                    tuning.pinchSpreadThreshold      = Float(0.2 - (0.2 - 0.005) * t)
+                    tuning.pinchFrameSpreadThreshold = max(0.003, tuning.pinchSpreadThreshold * 0.55)
+                }
+            }
+        )
+    }
+
+    private var candidateFramesBinding: Binding<Double> {
+        Binding<Double>(
+            get: { Double(store.tuning.candidateFrames - 1) / 11 },
+            set: { t in store.updateTuning { $0.candidateFrames = 1 + Int((t * 11).rounded()) } }
+        )
+    }
+
+    private func secondsBinding(_ keyPath: WritableKeyPath<GestureTuning, TimeInterval>,
+                                range: ClosedRange<Double>) -> Binding<Double> {
+        let span = range.upperBound - range.lowerBound
+        return Binding<Double>(
+            get: { min(max((store.tuning[keyPath: keyPath] - range.lowerBound) / span, 0), 1) },
+            set: { t in store.updateTuning { $0[keyPath: keyPath] = range.lowerBound + span * t } }
+        )
+    }
+
+    /// A share of the trackpad, shown as a whole percentage.
+    private func percentSlider(_ title: String, _ keyPath: WritableKeyPath<GestureTuning, Float>,
+                               range: ClosedRange<Float>) -> some View {
+        FriendlySlider(title: title,
+                       valueText: "\(Int((store.tuning[keyPath: keyPath] * 100).rounded()))%",
+                       value: mapped(keyPath, range: range))
     }
 }
 
@@ -631,10 +479,10 @@ struct AngleToleranceCompass: View {
 
     private var directions: [DirectionInfo] {
         [
-            DirectionInfo(angle:  .pi / 2, label: "Up",    color: .blue),
-            DirectionInfo(angle: -.pi / 2, label: "Down",  color: .purple),
-            DirectionInfo(angle:  .pi,     label: "Left",  color: .green),
-            DirectionInfo(angle:  0,       label: "Right", color: .orange),
+            DirectionInfo(angle:  .pi / 2, label: "Up",    color: .accentColor),
+            DirectionInfo(angle: -.pi / 2, label: "Down",  color: .accentColor),
+            DirectionInfo(angle:  .pi,     label: "Left",  color: .accentColor),
+            DirectionInfo(angle:  0,       label: "Right", color: .accentColor),
         ]
     }
 
@@ -649,15 +497,15 @@ struct AngleToleranceCompass: View {
             ZStack {
                 // Outer circle background
                 Circle()
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                    .overlay(Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 1))
+                    .fill(Color.primary.opacity(0.05))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
                     .frame(width: size * 0.84, height: size * 0.84)
 
                 // Direction cones
                 ForEach(Array(directions.enumerated()), id: \.offset) { _, dir in
                     coneSlice(center: center, radius: radius,
                                midAngle: dir.angle, halfArc: rad,
-                               color: dir.color.opacity(0.30))
+                               color: dir.color.opacity(0.28))
                 }
 
                 // Dead zone diagonals
@@ -696,8 +544,8 @@ struct AngleToleranceCompass: View {
                 ForEach(Array(directions.enumerated()), id: \.offset) { _, dir in
                     let labelR = radius + 16.0
                     Text(dir.label)
-                        .font(.caption2.bold())
-                        .foregroundStyle(dir.color)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                         .position(
                             x: center.x + labelR * cos(dir.angle),
                             y: center.y - labelR * sin(dir.angle)
@@ -708,8 +556,8 @@ struct AngleToleranceCompass: View {
                 if halfDead > 0.06 {
                     let dzAngle = 45.0 * .pi / 180
                     let dzR = radius * 0.62
-                    Text("Dead\nZone")
-                        .font(.system(size: 8))
+                    Text("Ignored")
+                        .font(.caption2)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .position(
@@ -770,83 +618,74 @@ struct TrackpadPreview: View {
 
             ZStack {
                 // Trackpad body — mimics a real glass trackpad
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(nsColor: .windowBackgroundColor).opacity(0.7),
-                                     Color(nsColor: .controlBackgroundColor)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
+                PadSurface()
 
                 // Force Click margin zones
                 if fl > 0 {
                     Rectangle()
-                        .fill(Color.blue.opacity(0.12))
+                        .fill(Color.accentColor.opacity(0.06))
                         .frame(width: fl)
                         .frame(maxHeight: .infinity)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(Rectangle().fill(Color.blue.opacity(0.4)).frame(width: 1).frame(maxHeight: .infinity), alignment: .trailing)
+                        .overlay(Rectangle().fill(Color.accentColor.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity), alignment: .trailing)
                 }
                 if fr > 0 {
                     Rectangle()
-                        .fill(Color.blue.opacity(0.12))
+                        .fill(Color.accentColor.opacity(0.06))
                         .frame(width: fr)
                         .frame(maxHeight: .infinity)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                        .overlay(Rectangle().fill(Color.blue.opacity(0.4)).frame(width: 1).frame(maxHeight: .infinity), alignment: .leading)
+                        .overlay(Rectangle().fill(Color.accentColor.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity), alignment: .leading)
                 }
                 if ft > 0 {
                     Rectangle()
-                        .fill(Color.blue.opacity(0.12))
+                        .fill(Color.accentColor.opacity(0.06))
                         .frame(height: ft)
                         .frame(maxWidth: .infinity)
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .overlay(Rectangle().fill(Color.blue.opacity(0.4)).frame(height: 1).frame(maxWidth: .infinity), alignment: .bottom)
+                        .overlay(Rectangle().fill(Color.accentColor.opacity(0.45)).frame(height: 1).frame(maxWidth: .infinity), alignment: .bottom)
                 }
                 if fb > 0 {
                     Rectangle()
-                        .fill(Color.blue.opacity(0.12))
+                        .fill(Color.accentColor.opacity(0.06))
                         .frame(height: fb)
                         .frame(maxWidth: .infinity)
                         .frame(maxHeight: .infinity, alignment: .bottom)
-                        .overlay(Rectangle().fill(Color.blue.opacity(0.4)).frame(height: 1).frame(maxWidth: .infinity), alignment: .top)
+                        .overlay(Rectangle().fill(Color.accentColor.opacity(0.45)).frame(height: 1).frame(maxWidth: .infinity), alignment: .top)
                 }
 
                 // Edge margin zones (drawn over force click zones)
                 if el > 0 {
                     Rectangle()
-                        .fill(Color.orange.opacity(0.18))
+                        .fill(Color.primary.opacity(0.10))
                         .frame(width: el)
                         .frame(maxHeight: .infinity)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(Rectangle().fill(Color.orange.opacity(0.6)).frame(width: 1).frame(maxHeight: .infinity), alignment: .trailing)
+                        .overlay(Rectangle().fill(Color.secondary.opacity(0.6)).frame(width: 1).frame(maxHeight: .infinity), alignment: .trailing)
                 }
                 if er > 0 {
                     Rectangle()
-                        .fill(Color.orange.opacity(0.18))
+                        .fill(Color.primary.opacity(0.10))
                         .frame(width: er)
                         .frame(maxHeight: .infinity)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                        .overlay(Rectangle().fill(Color.orange.opacity(0.6)).frame(width: 1).frame(maxHeight: .infinity), alignment: .leading)
+                        .overlay(Rectangle().fill(Color.secondary.opacity(0.6)).frame(width: 1).frame(maxHeight: .infinity), alignment: .leading)
                 }
                 if et > 0 {
                     Rectangle()
-                        .fill(Color.orange.opacity(0.18))
+                        .fill(Color.primary.opacity(0.10))
                         .frame(height: et)
                         .frame(maxWidth: .infinity)
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .overlay(Rectangle().fill(Color.orange.opacity(0.6)).frame(height: 1).frame(maxWidth: .infinity), alignment: .bottom)
+                        .overlay(Rectangle().fill(Color.secondary.opacity(0.6)).frame(height: 1).frame(maxWidth: .infinity), alignment: .bottom)
                 }
                 if eb > 0 {
                     Rectangle()
-                        .fill(Color.orange.opacity(0.18))
+                        .fill(Color.primary.opacity(0.10))
                         .frame(height: eb)
                         .frame(maxWidth: .infinity)
                         .frame(maxHeight: .infinity, alignment: .bottom)
-                        .overlay(Rectangle().fill(Color.orange.opacity(0.6)).frame(height: 1).frame(maxWidth: .infinity), alignment: .top)
+                        .overlay(Rectangle().fill(Color.secondary.opacity(0.6)).frame(height: 1).frame(maxWidth: .infinity), alignment: .top)
                 }
 
                 // Hover dot
@@ -854,7 +693,7 @@ struct TrackpadPreview: View {
                     let inEdgeMargin = pos.x < el || pos.x > w - er || pos.y < et || pos.y > h - eb
                     let inForceZone = pos.x < fl || pos.x > w - fr || pos.y < ft || pos.y > h - fb
                     
-                    let dotColor = inEdgeMargin ? Color.orange : (inForceZone ? Color.blue : Color.green)
+                    let dotColor = inEdgeMargin ? Color.secondary : (inForceZone ? Color.accentColor : Color.primary)
                     
                     Circle()
                         .fill(dotColor)
@@ -867,12 +706,12 @@ struct TrackpadPreview: View {
                 // Margin labels
                 Group {
                     if el > 24 { Text(String(format: "%.0f%%", edgeLeft * 100))
-                        .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.8))
+                        .font(.caption2).foregroundStyle(.secondary)
                         .frame(maxHeight: .infinity, alignment: .center)
                         .frame(width: el)
                         .frame(maxWidth: .infinity, alignment: .leading) }
                     if er > 24 { Text(String(format: "%.0f%%", edgeRight * 100))
-                        .font(.system(size: 9)).foregroundStyle(.orange.opacity(0.8))
+                        .font(.caption2).foregroundStyle(.secondary)
                         .frame(maxHeight: .infinity, alignment: .center)
                         .frame(width: er)
                         .frame(maxWidth: .infinity, alignment: .trailing) }
@@ -881,13 +720,13 @@ struct TrackpadPreview: View {
                 // Helper label at bottom
                 VStack {
                     Spacer()
-                    Text("Move cursor here to preview")
+                    Text("Point here to preview")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 5)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let loc): dotPosition = loc

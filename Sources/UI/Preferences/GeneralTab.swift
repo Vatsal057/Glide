@@ -7,72 +7,64 @@ struct GeneralTab: View {
     @ObservedObject private var updater = UpdateChecker.shared
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        Form {
+            permissionSection
 
-                // Accessibility card
-                accessibilityCard
-
-                // Behavior section
-                GroupBox(label: Label("Behavior", systemImage: "gearshape")) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SettingsRow(label: "Window Targeting") {
-                            Picker("", selection: Binding(get: { store.windowTargetingMode == .focusedThenCursor }, set: { b in store.updateWindowTargetingMode(b ? .focusedThenCursor : .cursorThenFocused) })) {
-                                Text("Focused Window First").tag(true)
-                                Text("Window Under Cursor First").tag(false)
-                            }
-                            .frame(maxWidth: 260)
-                        }
-                        Divider().padding(.leading, 12)
-
-                        SettingsRow(label: "Debug Logging") {
-                            Toggle("Write gesture details to Console", isOn: Binding(get: { store.debugLoggingEnabled }, set: store.updateDebugLogging))
-                        }
-                        Divider().padding(.leading, 12)
-
-                        SettingsRow(label: "Launch at Login") {
-                            Toggle("Start Glide automatically when you log in", isOn: Binding(get: { store.launchAtLoginEnabled }, set: store.updateLaunchAtLogin))
-                        }
-                    }
+            Section("Behavior") {
+                Toggle("Launch Glide at login", isOn: Binding(get: { store.launchAtLoginEnabled }, set: store.updateLaunchAtLogin))
+                Picker(selection: Binding(get: { store.windowTargetingMode == .focusedThenCursor }, set: { b in store.updateWindowTargetingMode(b ? .focusedThenCursor : .cursorThenFocused) })) {
+                    Text("Focused window first").tag(true)
+                    Text("Window under pointer first").tag(false)
+                } label: {
+                    RowLabel(title: "Window actions target", info: "Which window snap, close, and minimize act on.")
                 }
-
-                // Haptics
-                hapticsCard
-
-                // Native gesture conflicts
-                nativeGesturesCard
-
-                // Stats dashboard
-                statsDashboard
-
-                // About
-                aboutCard
             }
-            .padding()
+
+            hapticsCard
+            nativeGesturesCard
+            backupSection
+            aboutCard
+            diagnosticsSection
         }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
         .onAppear {
             store.reload()
             updater.checkIfDue()
         }
+        .onChange(of: store.configAlert) { alert in
+            if alert != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    if store.configAlert == alert {
+                        store.configAlert = nil
+                    }
+                }
+            }
+        }
     }
 
-    // MARK: - Accessibility Card
+    // MARK: - Permission
 
-    private var accessibilityCard: some View {
-        GroupBox(label: Label("Accessibility Permission", systemImage: "hand.raised")) {
-            HStack(spacing: 16) {
+    private var permissionSection: some View {
+        Section {
+            HStack(spacing: 14) {
                 Image(systemName: store.accessibilityGranted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(store.accessibilityGranted ? .green : .orange)
+                    .font(.title2)
+                    .foregroundStyle(store.accessibilityGranted ? Color.accentColor : Color.orange)
+                    .frame(width: 44, height: 44)
+                    .background((store.accessibilityGranted ? Color.accentColor : Color.orange).opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.accessibilityGranted ? "Permission granted" : "Permission required")
-                        .font(.headline)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.accessibilityGranted ? "Glide has the access it needs" : "Glide needs Accessibility access")
+                        .font(.title3.weight(.semibold))
                     Text(store.accessibilityGranted
-                         ? "Glide has all the permissions it needs to intercept trackpad gestures."
-                         : "Glide needs Accessibility access to detect trackpad gestures. Click below to grant it.")
+                         ? "Nothing leaves your Mac."
+                         : "Turn Glide on in System Settings.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer()
@@ -85,72 +77,54 @@ struct GeneralTab: View {
                     .buttonStyle(.borderedProminent)
                 }
             }
-            .padding(8)
+            .padding(.vertical, 6)
         }
     }
 
     // MARK: - Haptics
 
     private var hapticsCard: some View {
-        GroupBox(label: Label("Haptics", systemImage: "waveform")) {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsRow(label: "Haptic Feedback") {
-                    Toggle("Vibrate trackpad on gesture recognition", isOn: Binding(get: { store.hapticFeedbackEnabled }, set: store.updateHapticFeedback))
-                }
+        Section {
+            Toggle(isOn: Binding(get: { store.hapticFeedbackEnabled }, set: store.updateHapticFeedback)) {
+                RowLabel(title: "Haptic feedback", info: "A tap on the trackpad when Glide recognizes a gesture. Choosing a pattern below plays it.")
+            }
 
-                ForEach(HapticEvent.allCases, id: \.self) { event in
-                    Divider().padding(.leading, 12)
-                    SettingsRow(label: event.displayName) {
-                        Picker("", selection: Binding(
+            if store.hapticFeedbackEnabled {
+                DisclosureGroup("Customize patterns") {
+                    ForEach(HapticEvent.allCases, id: \.self) { event in
+                        Picker(event.displayName, selection: Binding(
                             get: { store.hapticAssignments[event] ?? event.defaultPattern },
                             set: { store.updateHapticPattern($0, for: event) })) {
                             ForEach(HapticPattern.allCases, id: \.self) { pattern in
                                 Text(pattern.displayName).tag(pattern)
                             }
                         }
-                        .frame(maxWidth: 200)
-                        .disabled(!store.hapticFeedbackEnabled)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Reset Haptics") { store.resetHapticAssignments() }
                     }
                 }
-
-                Divider().padding(.leading, 12)
-                HStack {
-                    Text("Selecting a pattern plays it on the trackpad.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Reset to Defaults") { store.resetHapticAssignments() }
-                        .disabled(!store.hapticFeedbackEnabled)
-                }
-                .padding(12)
             }
+        } header: {
+            Text("Haptics")
         }
     }
 
     // MARK: - Native Gesture Conflicts
 
     private var nativeGesturesCard: some View {
-        GroupBox(label: Label("macOS Gesture Conflicts", systemImage: "exclamationmark.arrow.triangle.2.circlepath")) {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsRow(label: "Auto-Disable") {
-                    Toggle("Turn off macOS gestures that collide with Glide gestures",
-                           isOn: Binding(get: { store.autoDisableNativeGestures },
-                                         set: store.updateAutoDisableNativeGestures))
+        Section("macOS Gesture Conflicts") {
+                Toggle(isOn: Binding(get: { store.autoDisableNativeGestures },
+                                     set: store.updateAutoDisableNativeGestures)) {
+                    RowLabel(title: "Turn off clashing macOS gestures",
+                             info: "When a built-in macOS gesture shares a trigger with one of yours.")
                 }
 
                 if store.nativeConflicts.isEmpty {
-                    Divider().padding(.leading, 12)
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text("No conflicts — no active macOS gesture shares a trigger with your Glide gestures.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(12)
+                    StatusLabel(text: "No conflicts — no macOS gesture shares a trigger with yours.", kind: .ok)
                 } else {
                     ForEach(store.nativeConflicts) { conflict in
-                        Divider().padding(.leading, 12)
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
@@ -172,34 +146,27 @@ struct GeneralTab: View {
                             Button("Disable") { store.disableNativeConflict(conflict) }
                                 .help("Turns the native macOS gesture off (restarts the Dock)")
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
                     }
 
                     if store.nativeConflicts.count > 1 {
-                        Divider().padding(.leading, 12)
                         HStack {
                             Spacer()
-                            Button("Disable All Native Conflicts") { store.disableAllNativeConflicts() }
+                            Button("Disable All Conflicts") { store.disableAllNativeConflicts() }
                         }
-                        .padding(12)
                     }
                 }
 
                 // ── Re-enable anything Glide turned off ──
                 if !store.disabledNativeGestures.isEmpty {
-                    Divider().padding(.leading, 12)
                     HStack {
-                        Text("Disabled by Glide")
-                            .font(.caption.weight(.semibold))
+                        Text("Turned off by Glide")
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
                         if store.disabledNativeGestures.count > 1 {
                             Button("Re-enable All") { store.reEnableAllNativeGestures() }
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
 
                     ForEach(store.disabledNativeGestures) { gesture in
                         HStack(alignment: .top, spacing: 10) {
@@ -213,11 +180,8 @@ struct GeneralTab: View {
                             Button("Re-enable") { store.reEnableNativeGesture(gesture) }
                                 .help("Restores the native macOS gesture to how it was before Glide disabled it")
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
                     }
                 }
-            }
         }
     }
 
@@ -228,8 +192,7 @@ struct GeneralTab: View {
     }
 
     private var aboutCard: some View {
-        GroupBox(label: Label("About", systemImage: "info.circle")) {
-            VStack(spacing: 12) {
+        Section("About") {
                 HStack(spacing: 14) {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
@@ -251,12 +214,9 @@ struct GeneralTab: View {
                         NSWorkspace.shared.open(URL(string: "https://github.com/Vatsal057/Glide")!)
                     }
                 }
-
-                SquiggleDivider()
+                .padding(.vertical, 4)
 
                 updateRow
-            }
-            .padding(8)
         }
     }
 
@@ -325,16 +285,14 @@ struct GeneralTab: View {
             }
 
         case .upToDate:
-            Label("You're on the latest version", systemImage: "checkmark.circle.fill")
-                .font(.callout)
-                .foregroundStyle(.green)
+            StatusLabel(text: "You're on the latest version", kind: .ok)
 
         case .available(let update):
             Label("Update available — \(update.tag)", systemImage: "arrow.down.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.blue)
+                .foregroundStyle(Color.accentColor)
                 .materialPill()
-                .shimmer()
+                .shimmer(active: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
 
         case .downloading(let fraction):
             HStack(spacing: 6) {
@@ -352,9 +310,7 @@ struct GeneralTab: View {
             }
 
         case .installed(let version):
-            Label("Updated to v\(version) — relaunch to finish", systemImage: "checkmark.circle.fill")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
+            StatusLabel(text: "Updated to v\(version) — relaunch to finish", kind: .ok)
 
         case .manualInstall(_, let reason):
             Label(reason, systemImage: "exclamationmark.triangle.fill")
@@ -372,98 +328,96 @@ struct GeneralTab: View {
         }
     }
 
-    // MARK: - Stats Dashboard
+    // MARK: - Diagnostics
 
-    private var statsDashboard: some View {
-        GroupBox(label: Label("Stats", systemImage: "chart.bar")) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                StatCard(
-                    value: "\(store.rules.count)",
-                    label: "Total Gestures",
-                    icon: "hand.draw",
-                    color: .blue
-                )
-                StatCard(
-                    value: "\(store.rules.filter(\.isActive).count)",
-                    label: "Active Gestures",
-                    icon: "bolt",
-                    color: .green
-                )
-                StatCard(
-                    value: "\(store.diagnostics.configuredFingerCounts)",
-                    label: "Finger Sets Used",
-                    icon: "hand.raised",
-                    color: .purple
-                )
-                StatCard(
-                    value: "\(store.diagnostics.openAppRulesMissingTarget)",
-                    label: "Missing Apps",
-                    icon: "exclamationmark.triangle",
-                    color: .orange
-                )
-                StatCard(
-                    value: "\(store.rules.filter { $0.reciprocalEnabled && $0.direction.hasSpeed }.count)",
-                    label: "Reciprocal Pairs",
-                    icon: "arrow.left.and.right",
-                    color: .teal
-                )
-                StatCard(
-                    value: "\(store.rules.filter { $0.modifierFilter != .any }.count)",
-                    label: "Modifier Gestures",
-                    icon: "command",
-                    color: .indigo
-                )
+    private var diagnosticsSection: some View {
+        Section {
+            Toggle(isOn: Binding(get: { store.debugLoggingEnabled }, set: store.updateDebugLogging)) {
+                RowLabel(title: "Debug logging", info: "Writes gesture details to Console. Leave off unless you're reporting a bug.")
             }
-            .padding(8)
+            DisclosureGroup("Gesture statistics") {
+                statRow("Total gestures", "\(store.rules.count)")
+                statRow("Active gestures", "\(store.rules.filter(\.isActive).count)")
+                statRow("Finger counts in use", "\(store.diagnostics.configuredFingerCounts)")
+                statRow("Open App gestures missing an app", "\(store.diagnostics.openAppRulesMissingTarget)",
+                        warn: store.diagnostics.openAppRulesMissingTarget > 0)
+                statRow("Reverse-undo pairs", "\(store.rules.filter { $0.reciprocalEnabled && $0.direction.hasSpeed }.count)")
+                statRow("Gestures needing a modifier key", "\(store.rules.filter { $0.modifierFilter != .any }.count)")
+            }
+        } header: {
+            Text("Diagnostics")
         }
     }
-}
 
-// MARK: - Settings Row
-
-struct SettingsRow<Content: View>: View {
-    let label: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(alignment: .center) {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .frame(width: 150, alignment: .trailing)
-            content()
-            Spacer()
+    private func statRow(_ label: String, _ value: String, warn: Bool = false) -> some View {
+        LabeledContent(label) {
+            HStack(spacing: 4) {
+                if warn {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Needs attention")
+                }
+                Text(value).monospacedDigit()
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
-}
 
-// MARK: - Stat Card
+    // MARK: - Backup
 
-struct StatCard: View {
-    let value: String
-    let label: String
-    let icon: String
-    let color: Color
+    private var configPath: String {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return support.appendingPathComponent("Glide/config.yaml").path
+    }
 
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(color)
+    private var backupSection: some View {
+        Section {
+            LabeledContent {
+                Button("Show in Finder") { openConfigFolder() }
+            } label: {
+                RowLabel(title: "Configuration file", caption: configPath)
+                    .textSelection(.enabled)
+            }
 
-            Text(value)
-                .font(.title.bold())
-                .monospacedDigit()
+            if let alert = store.configAlert {
+                switch alert {
+                case .exportSuccess(let path):
+                    StatusLabel(text: "Exported to \(path)", kind: .ok)
+                case .importSuccess:
+                    StatusLabel(text: "Configuration imported.", kind: .ok)
+                case .error(let msg):
+                    StatusLabel(text: msg, kind: .warning)
+                }
+            }
 
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            HStack {
+                Button("Export…") { store.exportConfig() }
+                    .help("Save your gestures and settings as a .yaml file")
+                Button("Import…") { store.importConfig() }
+                    .help("Replace your gestures and settings with a saved .yaml file")
+                Spacer()
+                Button("Reset Gestures…", role: .destructive) { confirmReset() }
+            }
+        } header: {
+            Text("Backup")
         }
-        .frame(maxWidth: .infinity)
-        .padding()
-        .background(color.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func confirmReset() {
+        let alert = NSAlert()
+        alert.messageText = "Reset to Default Gestures?"
+        alert.informativeText = "This will replace all your gestures with the built-in defaults. This cannot be undone."
+        alert.addButton(withTitle: "Reset")
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.resetRules()
+        }
+    }
+
+    private func openConfigFolder() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let glideDir = support.appendingPathComponent("Glide")
+        try? FileManager.default.createDirectory(at: glideDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(glideDir)
     }
 }

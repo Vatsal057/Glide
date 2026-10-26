@@ -23,38 +23,6 @@ extension View {
 }
 
 // ─────────────────────────────────────────────
-// MARK: - Squiggle divider
-//
-// A small hand-drawn-looking sine divider. Drawn as a Path so it needs no
-// bundled asset.
-// ─────────────────────────────────────────────
-
-struct SquiggleDivider: View {
-    var color: Color = .primary
-    var width: CGFloat = 51
-    var height: CGFloat = 7
-
-    var body: some View {
-        Canvas { context, size in
-            var path = Path()
-            let midY = size.height / 2
-            let amplitude = size.height / 2
-            let waves: CGFloat = 3
-            path.move(to: CGPoint(x: 0, y: midY))
-            let steps = 60
-            for i in 1 ... steps {
-                let x = size.width * CGFloat(i) / CGFloat(steps)
-                let phase = CGFloat(i) / CGFloat(steps) * waves * 2 * .pi
-                path.addLine(to: CGPoint(x: x, y: midY - sin(phase) * amplitude))
-            }
-            context.stroke(path, with: .color(color.opacity(0.4)),
-                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-        }
-        .frame(width: width, height: height)
-    }
-}
-
-// ─────────────────────────────────────────────
 // MARK: - Shimmer
 //
 // Sweeping highlight for "look here" chips (e.g. an available update). A moving
