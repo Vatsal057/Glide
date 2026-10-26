@@ -654,6 +654,12 @@ int32_t GLDTGetLastButtonState(void) {
     return last_button_state;
 }
 
+void GLDTSetLastButtonStateForTest(int32_t state) {
+    pthread_mutex_lock(&state_lock);
+    last_button_state = state;
+    pthread_mutex_unlock(&state_lock);
+}
+
 
 bool GLDTSetSystemResponseEnabled(bool enabled) {
     pthread_mutex_lock(&state_lock);

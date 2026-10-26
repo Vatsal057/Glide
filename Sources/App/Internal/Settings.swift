@@ -912,6 +912,10 @@ struct GestureTuning: Codable, Equatable {
     /// bottom; trimming the other three edges just shrinks the usable pad and
     /// makes swipes that start near the rim die for no reason.
     var edgeMargin:                 EdgeMargin   = EdgeMargin(left: 0, right: 0, top: 0, bottom: 0.19)
+    /// Pressure needed for a 3/4/5-finger click (see `ClickPressure`). 0 = native.
+    var clickPressure: [Float] = [ClickPressure.clickDefault, ClickPressure.clickDefault, ClickPressure.clickDefault]
+    /// Pressure needed for a 3/4/5-finger force click. 1.0 = native.
+    var forcePressure: [Float] = [ClickPressure.forceDefault, ClickPressure.forceDefault, ClickPressure.forceDefault]
 
     init() {}
 
@@ -949,6 +953,21 @@ struct GestureTuning: Codable, Equatable {
         edgeMarginEnabled         = try c.decodeIfPresent(Bool.self,         forKey: .edgeMarginEnabled)         ?? true
         edgeMargin                = try c.decodeIfPresent(EdgeMargin.self,   forKey: .edgeMargin)
                                     ?? EdgeMargin(left: 0, right: 0, top: 0, bottom: 0.19)
+        clickPressure             = (try? c.decodeIfPresent([Float].self, forKey: .clickPressure)).flatMap { $0 }
+                                    ?? [ClickPressure.clickDefault, ClickPressure.clickDefault, ClickPressure.clickDefault]
+        forcePressure             = (try? c.decodeIfPresent([Float].self, forKey: .forcePressure)).flatMap { $0 }
+                                    ?? [ClickPressure.forceDefault, ClickPressure.forceDefault, ClickPressure.forceDefault]
+    }
+
+    /// Threshold for `fingers` (clamped to 3…5), tolerant of a short stored array.
+    func clickThreshold(fingers: Int) -> Float {
+        let i = ClickPressure.index(fingers: fingers)
+        return clickPressure.indices.contains(i) ? clickPressure[i] : ClickPressure.clickDefault
+    }
+
+    func forceThreshold(fingers: Int) -> Float {
+        let i = ClickPressure.index(fingers: fingers)
+        return forcePressure.indices.contains(i) ? forcePressure[i] : ClickPressure.forceDefault
     }
 }
 
@@ -1237,6 +1256,12 @@ final class Settings {
         n.edgeMargin.right  = clamp(n.edgeMargin.right)
         n.edgeMargin.top    = clamp(n.edgeMargin.top)
         n.edgeMargin.bottom = clamp(n.edgeMargin.bottom)
+        n.clickPressure = ClickPressure.fingerCounts.map {
+            n.clickThreshold(fingers: $0).clamped(to: ClickPressure.clickRange)
+        }
+        n.forcePressure = ClickPressure.fingerCounts.map {
+            n.forceThreshold(fingers: $0).clamped(to: ClickPressure.forceRange)
+        }
         return n
     }
 

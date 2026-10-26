@@ -29,6 +29,7 @@ typedef void (*GLDTButtonStateCallback)(
 
 void GLDTSetButtonStateCallback(GLDTButtonStateCallback callback, void *context);
 int32_t GLDTGetLastButtonState(void);
+void GLDTSetLastButtonStateForTest(int32_t state);
 
 
 typedef int32_t GLDTStatus;

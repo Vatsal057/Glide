@@ -40,9 +40,9 @@ final class GestureEngine {
     /// Max gap between tap release and the zoom drag's re-touch.
     private let doubleTapWindow: TimeInterval = 0.4
 
-    /// A normal click deferred until we know whether it's actually a force click.
-    /// Resolved by either a mouse-up (→ normal click) or a deep press (→ force click).
-    private var pendingClick: (rule: GestureRule, fingers: Int)?
+    /// A normal click deferred until release. Resolved by either a mouse-up
+    /// (→ normal click, unless held too long) or a deep press (→ force click).
+    private var pendingClick: (rule: GestureRule, fingers: Int, pressedAt: TimeInterval)?
     /// Safety net that flushes a pending click if a mouse-up event is ever missed.
     private var pendingClickTimeout: DispatchWorkItem?
     /// Upper bound before a deferred click is force-flushed as a normal click.
@@ -188,7 +188,7 @@ final class GestureEngine {
         currentFingerCount = Int(frame.count)
 
         // Tap & Hold: (re)arm whenever the resting finger count changes, cancel on lift.
-        if frame.count >= 3 {
+        if frame.count >= 3 && TouchTracker.glideClickFingerCount == 0 {
             if Int(frame.count) != holdArmedFingerCount {
                 if TouchTracker.areClickTouchesSimultaneous() {
                     armHoldTimer(fingerCount: Int(frame.count), cx: frame.cx, cy: frame.cy)
@@ -209,6 +209,9 @@ final class GestureEngine {
 
         if frame.count < 3 {
             TouchTracker.glideClickFingerCount = 0
+            if pendingClick != nil {
+                processClickRelease()
+            }
             finishIfNeeded()
             updateObservableState()
             return
@@ -239,7 +242,7 @@ final class GestureEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + Settings.shared.tuning.tapHoldDuration, execute: work)
     }
 
-    private func cancelHoldTimer() {
+    func cancelHoldTimer() {
         holdWorkItem?.cancel()
         holdWorkItem = nil
         holdArmedFingerCount = 0
@@ -251,6 +254,7 @@ final class GestureEngine {
         guard isRunning,
               TouchTracker.glideActiveTouches == Int32(n),
               TouchTracker.glideClickFingerCount == 0,
+              MultitouchBridge.shared.lastButtonState == 0,
               NSEvent.pressedMouseButtons & 1 == 0,   // physical press → click/force-click path
               !isSystemZoomSession,
               holdMaxMovement < tapMaxMovement else { return }
@@ -267,20 +271,19 @@ final class GestureEngine {
     // MARK: - Actions
 
     func processClick(fingerCount n: Int) {
+        cancelHoldTimer()
         if case .switchingApps = phase { return }
         guard TouchTracker.areClickTouchesSimultaneous() else { return }
 
         let modifiers = captureModifiers()
         guard let rule = GestureRuleResolver.bestRule(fingers: n, direction: .click, modifiers: modifiers) else { return }
 
-        // A Force Touch trackpad emits this normal click (stage 1) *before* the deep
-        // press (stage 2). If a force-click rule is also configured for this finger
-        // count, we can't yet tell whether this is a normal or force click. Defer it
-        // and resolve on whichever happens first:
-        //   • mouse-up  → it was a normal click  (flushPendingClick)
-        //   • deep press → it was a force click  (processForceClick cancels this)
-        // With no force rule, fire instantly (no added latency).
-        let hasForceRule = GestureRuleResolver.bestRule(fingers: n, direction: .forceClick, modifiers: modifiers) != nil
+        // The action fires on release, like a button: a press held past
+        // tapHoldDuration is an abort, not a click (flushPendingClick). A Force Touch
+        // trackpad also emits this stage-1 click *before* the deep press, so the
+        // wait doubles as force-click resolution:
+        //   • mouse-up   → normal click        (flushPendingClick)
+        //   • deep press → force click         (processForceClick cancels this)
         // Haptic at the moment the click is recognized (mouse-down), even when the
         // action itself is deferred until force-click resolution — feedback should
         // track the gesture, not the outcome.
@@ -288,16 +291,13 @@ final class GestureEngine {
             isClickDepressed = true
         }
         Haptic.forRule(rule)
-        if hasForceRule {
-            pendingClickTimeout?.cancel()
-            pendingClick = (rule: rule, fingers: n)
-            armPendingClickSafetyTimeout()
-        } else {
-            fireClickRule(rule, label: "Click", fingerCount: n)
-        }
+        pendingClickTimeout?.cancel()
+        pendingClick = (rule: rule, fingers: n, pressedAt: ProcessInfo.processInfo.systemUptime)
+        armPendingClickSafetyTimeout()
     }
 
     private(set) var isClickDepressed: Bool = false
+    var isClickPending: Bool { pendingClick != nil }
 
     /// Safety net for a missed mouse-up. While the left button is still physically
     /// held, resolving now would fire a click mid-hold (the user may still be heading
@@ -306,7 +306,11 @@ final class GestureEngine {
         pendingClickTimeout?.cancel()
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.pendingClick != nil else { return }
-            if NSEvent.pressedMouseButtons & 1 != 0 {
+            let fingers = self.pendingClick?.fingers ?? 3
+            let isHardwareButtonDown = MultitouchBridge.shared.lastButtonState != 0
+            let isAppKitButtonDown = NSEvent.pressedMouseButtons & 1 != 0
+            let hasActiveFingers = TouchTracker.glideActiveTouches >= Int32(fingers)
+            if (isHardwareButtonDown || isAppKitButtonDown) && hasActiveFingers {
                 self.armPendingClickSafetyTimeout()
             } else {
                 self.processClickRelease()
@@ -319,6 +323,7 @@ final class GestureEngine {
     /// Called when the physical click is released (buttonState == 0 or leftMouseUp).
     /// Fires any pending click and plays the mechanical release haptic.
     func processClickRelease() {
+        inputManager.cancelPendingPressureClick()
         flushPendingClick()
         if isClickDepressed {
             isClickDepressed = false
@@ -329,12 +334,18 @@ final class GestureEngine {
     }
 
     /// Called when a left mouse-up is observed. If a click is pending (no deep press
-    /// arrived before release), it was a normal click — fire it now.
+    /// arrived before release), it was a normal click — fire it now, unless the press
+    /// was held past tapHoldDuration (the user changed their mind).
     func flushPendingClick() {
         pendingClickTimeout?.cancel()
         pendingClickTimeout = nil
         guard let pc = pendingClick else { return }
         pendingClick = nil
+        let held = ProcessInfo.processInfo.systemUptime - pc.pressedAt
+        guard held <= Settings.shared.tuning.tapHoldDuration else {
+            AppLogger.debug("[Engine] Click — held \(String(format: "%.2f", held))s, cancelled")
+            return
+        }
         fireClickRule(pc.rule, label: "Click", fingerCount: pc.fingers)
     }
 

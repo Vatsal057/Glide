@@ -204,7 +204,7 @@ final class GestureInputManager {
                     // while 3+ fingers are down — exactly when a force click can happen.
                     // The NSEvent pressure monitor would never see them; detect here first.
                     if !isScroll, let ns = NSEvent(cgEvent: cgEvent), ns.type == .pressure {
-                        im.handleDeepPress(stage: ns.stage)
+                        im.handlePressure(stage: ns.stage, pressure: ns.pressure)
                     }
                     // In the zoom tap window, still pass gesture-class events so the double-tap is recognized.
                     return im.tapWindowActive ? Unmanaged.passUnretained(cgEvent) : nil
@@ -420,7 +420,7 @@ final class GestureInputManager {
         // pressure events before they reach this monitor, and calls handleDeepPress itself.
         let pressureMask = NSEvent.EventTypeMask(rawValue: 1 << NSEvent.EventType.pressure.rawValue)
         pressureMonitor = NSEvent.addGlobalMonitorForEvents(matching: pressureMask) { [weak self] event in
-            self?.handleDeepPress(stage: event.stage)
+            self?.handlePressure(stage: event.stage, pressure: event.pressure)
         }
         if let pm = pressureMonitor { interactionMonitors.append(pm) }
 
@@ -444,10 +444,18 @@ final class GestureInputManager {
     @discardableResult
     func handleClickDown() -> Bool {
         guard let engine = engine, engine.isRunning else { return false }
+        engine.cancelHoldTimer()
         let count = TouchTracker.getThreeFingerCount()
         let peak = TouchTracker.getSessionPeakActiveTouches()
         guard TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) else { return false }
+        let threshold = Settings.shared.tuning.clickThreshold(fingers: count)
         let now = ProcessInfo.processInfo.systemUptime
+        pressureLock.lock()
+        let defer_ = ClickPressure.shouldDeferClick(level: latestPressureLevel, threshold: threshold,
+                                                    secondsSincePressureEvent: now - lastPressureEventTime)
+        if defer_ { pendingPressureClickFingers = count }
+        pressureLock.unlock()
+        if defer_ { return true }   // swallowed; handlePressure fires it at the threshold
         clickLock.lock()
         let elapsed = now - lastClickTime
         if elapsed > clickCooldown {
@@ -464,19 +472,79 @@ final class GestureInputManager {
 
     func resetForceClickState() {
         isForceClickEngaged = false
+        resetPressureState()
     }
 
-    /// Deep-press (stage 2) → force click. Called from both the suppression tap and the
-    /// NSEvent pressure monitor. Latched so it fires exactly once per physical deep-press
-    /// gesture, and does not repeat continuously while held.
-    func handleDeepPress(stage: Int) {
-        if stage < 2 {
+    // Pressure state. Written from the event-tap thread and the NSEvent monitor
+    // (main), read from the click path — all under `pressureLock`.
+    private let pressureLock = NSLock()
+    private var latestPressureLevel: Float = 0
+    private var lastPressureEventTime: TimeInterval = 0
+    /// Finger count of a click that was swallowed because it hadn't pressed hard
+    /// enough yet. Fires the moment the level reaches its threshold.
+    private var pendingPressureClickFingers: Int?
+
+    func resetPressureState() {
+        pressureLock.lock()
+        pendingPressureClickFingers = nil
+        latestPressureLevel = 0
+        lastPressureEventTime = 0
+        pressureLock.unlock()
+    }
+
+    /// Every pressure event funnels through here. Keeps the live level current,
+    /// releases a click that was waiting on pressure, and drives force clicks.
+    func handlePressure(stage: Int, pressure: Float) {
+        let level = ClickPressure.level(stage: stage, pressure: pressure)
+        let now = ProcessInfo.processInfo.systemUptime
+        pressureLock.lock()
+        latestPressureLevel = level
+        lastPressureEventTime = now
+        let waiting = pendingPressureClickFingers
+        pressureLock.unlock()
+
+        if let fingers = waiting,
+           ClickPressure.clickReached(level: level, threshold: Settings.shared.tuning.clickThreshold(fingers: fingers)) {
+            pressureLock.lock()
+            let stillWaiting = pendingPressureClickFingers != nil
+            pendingPressureClickFingers = nil
+            pressureLock.unlock()
+            if stillWaiting { fireClick(fingers: fingers) }
+        }
+        handleDeepPress(level: level)
+    }
+
+    /// A click that never reached its pressure threshold before release is dropped.
+    func cancelPendingPressureClick() {
+        pressureLock.lock()
+        pendingPressureClickFingers = nil
+        latestPressureLevel = 0
+        pressureLock.unlock()
+    }
+
+    private func fireClick(fingers: Int) {
+        guard let engine = engine, engine.isRunning else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        clickLock.lock()
+        let fire = now - lastClickTime > clickCooldown
+        if fire { lastClickTime = now }
+        clickLock.unlock()
+        if fire { DispatchQueue.main.async { engine.processClick(fingerCount: fingers) } }
+    }
+
+    /// Deep-press → force click. Fires once the pressure level reaches the user's
+    /// force threshold for the current finger count (1.0 = the stock deep press).
+    /// Latched so it fires once per physical press, not continuously while held.
+    func handleDeepPress(level: Float) {
+        let count = TouchTracker.getThreeFingerCount()
+        let threshold = Settings.shared.tuning.forceThreshold(fingers: count)
+        if ClickPressure.forceRearmed(level: level, threshold: threshold) {
             isForceClickEngaged = false
             return
         }
-        guard stage >= 2, let engine = engine, engine.isRunning else { return }
+        guard ClickPressure.forceReached(level: level, threshold: threshold),
+              let engine = engine, engine.isRunning else { return }
         guard !isForceClickEngaged else { return }
-        let count = TouchTracker.getThreeFingerCount()
         let peak = TouchTracker.getSessionPeakActiveTouches()
         guard TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) else { return }
         let now = ProcessInfo.processInfo.systemUptime

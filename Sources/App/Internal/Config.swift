@@ -101,6 +101,8 @@ struct GlideConfig {
         var edgeMarginRight: Float = 0.0
         var edgeMarginTop: Float = 0.0
         var edgeMarginBottom: Float = 0.19
+        var clickPressure: [Float] = [ClickPressure.clickDefault, ClickPressure.clickDefault, ClickPressure.clickDefault]
+        var forcePressure: [Float] = [ClickPressure.forceDefault, ClickPressure.forceDefault, ClickPressure.forceDefault]
     }
 
     struct Gesture {
@@ -291,7 +293,8 @@ extension GlideConfig {
         cfg.tuning.edgeMarginRight           = t.edgeMargin.right
         cfg.tuning.edgeMarginTop             = t.edgeMargin.top
         cfg.tuning.edgeMarginBottom          = t.edgeMargin.bottom
-
+        cfg.tuning.clickPressure             = ClickPressure.fingerCounts.map { t.clickThreshold(fingers: $0) }
+        cfg.tuning.forcePressure             = ClickPressure.fingerCounts.map { t.forceThreshold(fingers: $0) }
         cfg.gestures = s.rules.map { rule in
             let typeStr: String
             switch rule.direction {
@@ -471,6 +474,8 @@ extension GlideConfig {
         t.edgeMargin.right          = tuning.edgeMarginRight
         t.edgeMargin.top            = tuning.edgeMarginTop
         t.edgeMargin.bottom         = tuning.edgeMarginBottom
+        t.clickPressure             = tuning.clickPressure
+        t.forcePressure             = tuning.forcePressure
         return t
     }
 
@@ -714,6 +719,16 @@ enum GlideConfigSerializer {
             "      right: \(fmt(config.tuning.edgeMarginRight))",
             "      top: \(fmt(config.tuning.edgeMarginTop))",
             "      bottom: \(fmt(config.tuning.edgeMarginBottom))",
+            "",
+            "    # Pressure: click 0 = native (fires on the physical click); force 1.0 = native (deep press).",
+            "    click_pressure:",
+            "      3: \(fmt(config.tuning.clickPressure[0]))",
+            "      4: \(fmt(config.tuning.clickPressure[1]))",
+            "      5: \(fmt(config.tuning.clickPressure[2]))",
+            "    force_pressure:",
+            "      3: \(fmt(config.tuning.forcePressure[0]))",
+            "      4: \(fmt(config.tuning.forcePressure[1]))",
+            "      5: \(fmt(config.tuning.forcePressure[2]))",
             "",
             "  # ── Gestures ────────────────────────────────────────",
             "  gestures:",
@@ -1142,7 +1157,32 @@ enum GlideConfigParser {
                 i += 1
                 parseEdgeMargin(lines, from: &i, parentIndent: marginIndent, into: &tuning)
                 continue
+            case "click_pressure", "force_pressure":
+                let blockIndent = ind
+                i += 1
+                if key == "click_pressure" {
+                    parsePressure(lines, from: &i, parentIndent: blockIndent, into: &tuning.clickPressure)
+                } else {
+                    parsePressure(lines, from: &i, parentIndent: blockIndent, into: &tuning.forcePressure)
+                }
+                continue
             default: break
+            }
+            i += 1
+        }
+    }
+
+    /// Parses `3: 0.5` / `4: 0.5` / `5: 0.5` into slots 0…2.
+    private static func parsePressure(_ lines: [String], from i: inout Int, parentIndent: Int, into values: inout [Float]) {
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { i += 1; continue }
+            let (ind, key, val) = tokenize(line)
+            if ind <= parentIndent { return }
+            if let key, let fingers = Int(key), (3...5).contains(fingers),
+               let v = floatVal(val), values.indices.contains(fingers - 3) {
+                values[fingers - 3] = v
             }
             i += 1
         }

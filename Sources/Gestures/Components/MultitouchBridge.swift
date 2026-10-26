@@ -106,6 +106,11 @@ final class MultitouchBridge {
     var lastButtonState: Int32 {
         GLDTGetLastButtonState()
     }
+
+    /// Sets the simulated button state for test harnesses.
+    func setLastButtonStateForTest(_ state: Int32) {
+        GLDTSetLastButtonStateForTest(state)
+    }
 }
 
 

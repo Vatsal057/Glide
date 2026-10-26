@@ -13,6 +13,7 @@ import SwiftUI
 struct TuningTab: View {
     @EnvironmentObject var store: PreferencesStore
     @State private var showAdvanced = false
+    @State private var selectedPressureFingers: Int = 3
 
     var body: some View {
         ScrollView {
@@ -88,6 +89,41 @@ struct TuningTab: View {
                         subtitle: "How rapidly the action repeats as you keep swiping.",
                         leftLabel: "Relaxed", rightLabel: "Rapid-fire",
                         value: repeatRateBinding
+                    )
+                }
+
+                TuningSection(title: "Click Pressure", icon: "hand.tap") {
+                    explainer("Customize how hard to press for multi-finger normal clicks and force clicks.")
+                    Picker("Finger count", selection: $selectedPressureFingers) {
+                        Text("3 Fingers").tag(3)
+                        Text("4 Fingers").tag(4)
+                        Text("5 Fingers").tag(5)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+
+                    Divider().padding(.horizontal, 12).padding(.top, 4)
+
+                    FriendlySlider(
+                        title: "\(selectedPressureFingers)-finger click trigger pressure",
+                        subtitle: store.tuning.clickThreshold(fingers: selectedPressureFingers) <= 0.001
+                            ? "Stock click: triggers immediately on the physical trackpad click."
+                            : String(format: "Firmness: %.0f%% (waits until pressed with %.2f force).",
+                                     store.tuning.clickThreshold(fingers: selectedPressureFingers) * 100,
+                                     store.tuning.clickThreshold(fingers: selectedPressureFingers)),
+                        leftLabel: "Stock (Instant)", rightLabel: "Firm (100%)",
+                        value: friendlyClickPressureBinding(fingers: selectedPressureFingers)
+                    )
+
+                    Divider().padding(.horizontal, 12)
+
+                    FriendlySlider(
+                        title: "\(selectedPressureFingers)-finger force click pressure",
+                        subtitle: String(format: "Deep press trigger level: %.2f (1.00 is macOS default deep press).",
+                                         store.tuning.forceThreshold(fingers: selectedPressureFingers)),
+                        leftLabel: "Hair-Trigger", rightLabel: "Heavy Press",
+                        value: friendlyForcePressureBinding(fingers: selectedPressureFingers)
                     )
                 }
 
@@ -330,6 +366,49 @@ struct TuningTab: View {
         )
     }
 
+    private func friendlyClickPressureBinding(fingers: Int) -> Binding<Double> {
+        let i = ClickPressure.index(fingers: fingers)
+        return Binding<Double>(
+            get: { Double(store.tuning.clickThreshold(fingers: fingers)) },
+            set: { v in
+                store.updateTuning { t in
+                    t.clickPressure[i] = Float(v)
+                }
+            }
+        )
+    }
+
+    private func friendlyForcePressureBinding(fingers: Int) -> Binding<Double> {
+        let i = ClickPressure.index(fingers: fingers)
+        return Binding<Double>(
+            get: {
+                let raw = store.tuning.forceThreshold(fingers: fingers)
+                let span = ClickPressure.forceRange.upperBound - ClickPressure.forceRange.lowerBound
+                return Double((raw - ClickPressure.forceRange.lowerBound) / span)
+            },
+            set: { v in
+                let span = ClickPressure.forceRange.upperBound - ClickPressure.forceRange.lowerBound
+                let raw = Float(ClickPressure.forceRange.lowerBound + Float(v) * span)
+                store.updateTuning { t in
+                    t.forcePressure[i] = raw
+                }
+            }
+        )
+    }
+
+    /// One finger count's click or force-click threshold.
+    private func pressureBinding(fingers: Int, force: Bool) -> Binding<Float> {
+        let i = ClickPressure.index(fingers: fingers)
+        return Binding<Float>(
+            get: { force ? store.tuning.forceThreshold(fingers: fingers) : store.tuning.clickThreshold(fingers: fingers) },
+            set: { v in
+                store.updateTuning { t in
+                    if force { t.forcePressure[i] = v } else { t.clickPressure[i] = v }
+                }
+            }
+        )
+    }
+
     @ViewBuilder
     private func explainer(_ text: String) -> some View {
         Text(text)
@@ -383,6 +462,17 @@ struct TuningTab: View {
                         marginSlider(label: "Right Edge",  keyPath: \.edgeMargin.right)
                         marginSlider(label: "Top Edge",    keyPath: \.edgeMargin.top)
                         marginSlider(label: "Bottom Edge", keyPath: \.edgeMargin.bottom)
+                    }
+
+                    ForEach(ClickPressure.fingerCounts, id: \.self) { fingers in
+                        SliderRow(label: "\(fingers)-Finger Click Pressure",
+                                  value: pressureBinding(fingers: fingers, force: false),
+                                  range: ClickPressure.clickRange, format: "%.2f",
+                                  hint: "0.00 = stock physical click point.")
+                        SliderRow(label: "\(fingers)-Finger Force Click Pressure",
+                                  value: pressureBinding(fingers: fingers, force: true),
+                                  range: ClickPressure.forceRange, format: "%.2f",
+                                  hint: "1.00 = stock deep-press threshold.")
                     }
                 }
                 .frame(maxWidth: .infinity)
