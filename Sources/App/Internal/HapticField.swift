@@ -14,45 +14,57 @@ import Foundation
 //   2. the audio engine (grain pitch/brightness follows the same sample),
 //   3. the "haptic response map" visualization in the Material Lab.
 //
-// The fields are analytic — a seeded value-noise fBm evaluated on demand —
-// so there is nothing to bake, ship, or keep in sync. Everything here is a
-// pure function: safe to call from the multitouch thread.
+// Felt is a seeded value-noise fBm; Bouclé is a sampled 64×64 table; the
+// rest are tileable bump/ridge lattices. Everything is evaluated on demand —
+// nothing to bake or keep in sync. Every function here is pure: safe to call
+// from the multitouch thread.
+//
+// Feature fields (pebbles, grit, grid lines) are exactly 0 between features,
+// so the renderer stays silent there and the rhythm comes from the surface.
 
 enum HapticField {
+
+    /// Pad width / height. Lattice periods use it so cells are square in mm.
+    /// ponytail: fixed Force Touch aspect (~1.6 on every MacBook pad); read
+    /// the real dimensions if a pad ever differs much.
+    private static let padAspect: Float = 1.6
 
     /// Relief sample at a normalized pad position.
     /// - Returns: `(h, soft)` — height and softness, both 0...1.
     static func sample(material key: String, x: Float, y: Float) -> (h: Float, soft: Float) {
         switch key.lowercased() {
-        case "glass":
-            // Polished: sparse shallow micro-dimples on a flat field.
-            let n = fbm(x: x, y: y, seed: 11, periodX: 6, periodY: 6, octaves: 2)
-            let h = pow(smoothstep(0.70, 0.98, n), 2) * 0.55
-            return (clamp01(h), 0.9)
         case "felt":
-            // Dense soft fibre: fine noise everywhere.
+            // Dense soft fibre: fine low-contrast noise everywhere.
             let n = fbm(x: x, y: y, seed: 23, periodX: 30, periodY: 30, octaves: 3)
-            return (clamp01(n), 0.85)
-        case "paper":
-            // Fine dry grain: sharper than felt.
-            let n = fbm(x: x, y: y, seed: 37, periodX: 24, periodY: 24, octaves: 2)
-            return (clamp01(n * n * 1.25), 0.5)
-        case "wood":
-            // Directional grain: low frequency along x, high across y, so
-            // the stripes run horizontally; plus sparse knots.
-            let g = fbm(x: x, y: y, seed: 51, periodX: 4, periodY: 26, octaves: 3)
-            var h = pow(abs(g - 0.5) * 2, 1.5)
-            let k = fbm(x: x, y: y, seed: 77, periodX: 3, periodY: 3, octaves: 2)
-            if k > 0.78 { h = max(h, (k - 0.78) / 0.22) }
-            return (clamp01(h), 0.4)
-        case "sand":
-            // Coarse loose grit.
-            let n = fbm(x: x, y: y, seed: 91, periodX: 11, periodY: 11, octaves: 2)
-            return (clamp01(pow(n, 0.75)), 0.25)
+            return (clamp01(n * 0.88), 0.85)
+        case "pebbled":
+            // Rounded stones (~11 mm cells, 6–10 mm stones): domes with firm
+            // crowns, silent mortar between. Tall crowns reach the strong tap.
+            let h = bumps(x: x, y: y, seed: 131, periodX: 14,
+                          radius: 0.30...0.46, height: 0.55...1.0, fill: 0.92)
+            return (h, 0.45)
+        case "finegrit":
+            // Dense fine grains (~2.3 mm): many small, mostly light points.
+            let h = bumps(x: x, y: y, seed: 173, periodX: 64,
+                          radius: 0.26...0.42, height: 0.18...0.72, fill: 0.78)
+            return (h, 0.30)
+        case "softgrid":
+            // Cushioned square ridges (~12 mm cells): wide, low, never strong.
+            let r = max(ridge(x * 12, halfWidth: 0.16),
+                        ridge(y * (12 / padAspect).rounded(), halfWidth: 0.16))
+            return (r * r * (3 - 2 * r) * 0.62, 0.90)
+        case "linegrid":
+            // Crisp graph-paper lines (~7.5 mm), every 4th one heavier. Line
+            // width ≈ the 1 mm tooth so each crossing lands exactly one tick;
+            // intersections hit hard.
+            func line(_ g: Float) -> Float {
+                guard ridge(g, halfWidth: 0.066) > 0 else { return 0 }
+                return Int(g.rounded()) % 4 == 0 ? 0.82 : 0.55
+            }
+            let lx = line(x * 20), ly = line(y * (20 / padAspect).rounded())
+            return (lx > 0 && ly > 0 ? 0.95 : max(lx, ly), 0.20)
         default: // "boucle"
-            // Exact 64×64 sampled relief matching Feel My Mac's tactile loop map:
-            // Coral loop knots (h: 0.50...0.74, soft: 0.60), lavender bloom (h: 0.10...0.40, soft: 0.85),
-            // and silent breathable base (h: 0.0). Peak relief bounded to avoid constant pad vibration.
+            // 64×64 sampled loop map: silent base, lavender bloom, coral knots.
             let u = x.truncatingRemainder(dividingBy: 1.0)
             let v = y.truncatingRemainder(dividingBy: 1.0)
             let px = u < 0 ? u + 1.0 : u
@@ -61,9 +73,8 @@ enum HapticField {
             let yi = min(max(Int(py * 64.0), 0), 63)
             let idx = yi * 64 + xi
             guard idx < boucleTable.count else { return (0.0, 0.85) }
-            let h = Float(boucleTable[idx]) / 255.0
-            let soft: Float = (h >= 0.45) ? 0.60 : 0.85
-            return (h, soft)
+            let h = boucleTable[idx]
+            return (h, h >= 0.9 ? 0.60 : 0.85)
         }
     }
 
@@ -95,26 +106,45 @@ enum HapticField {
         return out
     }
 
-    /// One-line character description for the featured material card.
-    static func descriptor(for key: String) -> String {
-        switch key.lowercased() {
-        case "glass":  return "Polished, with sparse micro-dimples."
-        case "felt":   return "Dense soft fibre."
-        case "paper":  return "Fine dry grain."
-        case "wood":   return "Directional grain with knots."
-        case "sand":   return "Coarse loose grit."
-        case "boucle": return "Irregular loop clusters."
-        default:       return ""
-        }
-    }
-
     // MARK: - Noise
 
     private static func clamp01(_ v: Float) -> Float { min(max(v, 0), 1) }
 
-    private static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
-        let t = clamp01((x - e0) / (e1 - e0))
-        return t * t * (3 - 2 * t)
+    /// 1 on an integer lattice line, falling linearly to 0 at `halfWidth`
+    /// (in cell units) either side of it.
+    private static func ridge(_ g: Float, halfWidth: Float) -> Float {
+        let f = g - floor(g)
+        return clamp01(1 - min(f, 1 - f) / halfWidth)
+    }
+
+    /// Tileable jittered domes, one per lattice cell (`fill` = chance a cell
+    /// has one). Returns the tallest dome covering the point, 0 between.
+    /// Radii are in cell units; cells are square in mm via `padAspect`.
+    private static func bumps(x: Float, y: Float, seed: Int, periodX: Int,
+                              radius: ClosedRange<Float>, height: ClosedRange<Float>,
+                              fill: Float) -> Float {
+        let periodY = max(Int((Float(periodX) / padAspect).rounded()), 1)
+        let gx = x * Float(periodX), gy = y * Float(periodY)
+        let cx = Int(floor(gx)), cy = Int(floor(gy))
+        func lerp(_ r: ClosedRange<Float>, _ t: Float) -> Float {
+            r.lowerBound + (r.upperBound - r.lowerBound) * t
+        }
+        var best: Float = 0
+        for dy in -1...1 {
+            for dx in -1...1 {
+                let ix = cx + dx, iy = cy + dy
+                let wx = ((ix % periodX) + periodX) % periodX
+                let wy = ((iy % periodY) + periodY) % periodY
+                guard hash2(wx, wy, seed + 3) < fill else { continue }
+                let px = Float(ix) + 0.2 + 0.6 * hash2(wx, wy, seed)
+                let py = Float(iy) + 0.2 + 0.6 * hash2(wx, wy, seed + 1)
+                let r = lerp(radius, hash2(wx, wy, seed + 2))
+                let d2 = ((gx - px) * (gx - px) + (gy - py) * (gy - py)) / (r * r)
+                guard d2 < 1 else { continue }
+                best = max(best, lerp(height, hash2(wx, wy, seed + 4)) * (1 - d2).squareRoot())
+            }
+        }
+        return best
     }
 
     /// Deterministic 2D integer hash → 0...1.
@@ -162,9 +192,23 @@ enum HapticField {
 
     // MARK: - Sampled 64×64 Relief Maps
 
-    private static let boucleTable: [UInt8] = {
+    /// Heights 0...1. The raw map stores seven relief tiers squeezed into
+    /// 0...0.74; the knots spread them so the melodic notes land like Feel My
+    /// Mac's Bouclé (B3–B4, rare G3) and the coral cores (~8% of the area)
+    /// reach the strong tap.
+    private static let boucleTable: [Float] = {
         guard let data = Data(base64Encoded: boucleHeightBase64) else { return [] }
-        return [UInt8](data)
+        let knots: [(Float, Float)] = [(0, 0), (0.02, 0.17), (0.071, 0.24), (0.09, 0.34),
+                                       (0.114, 0.40), (0.157, 0.47), (0.2, 0.55), (0.255, 0.65),
+                                       (0.286, 0.70), (0.369, 0.80), (0.4, 0.84), (0.729, 0.93),
+                                       (0.741, 0.97)]
+        return data.map { byte in
+            let v = Float(byte) / 255
+            guard v > 0 else { return 0 }
+            guard let i = knots.firstIndex(where: { $0.0 >= v }) else { return knots.last!.1 }
+            let (x0, y0) = knots[i - 1], (x1, y1) = knots[i]
+            return y0 + (y1 - y0) * (v - x0) / (x1 - x0)
+        }
     }()
 
     private static let boucleHeightBase64 = """

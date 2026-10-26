@@ -1493,6 +1493,9 @@ final class GlideConfigStore {
     private var pendingSave: DispatchWorkItem?
     private var isDirty = false
     private let saveDebounceInterval: TimeInterval = 0.4
+    /// Self-test runs (`--test-*`) rewrite Settings freely and exit mid-test;
+    /// they must never reach the user's config.yaml.
+    private let isSelfTest = CommandLine.arguments.contains { $0.hasPrefix("--test-") }
 
     // MARK: Path
 
@@ -1534,6 +1537,7 @@ final class GlideConfigStore {
         pendingSave?.cancel()
         pendingSave = nil
         isDirty = false
+        guard !isSelfTest else { return true }
 
         let url = configURL
         do {

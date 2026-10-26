@@ -960,6 +960,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
+        // 5. Heavy Impact & Force Click default haptic verification
+        HapticEngine.shared.resetPulseCount()
+        HapticEngine.shared.play(.knock)
+        let knockPulses = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Control (.knock): pulseCount = \(knockPulses)")
+        if knockPulses != 1 {
+            print("[TEST-CLICK] ❌ FAILED: .knock expected 1 pulse, got \(knockPulses)")
+            exit(1)
+        }
+
+        HapticEngine.shared.resetPulseCount()
+        HapticEngine.shared.play(.heavyImpact)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        let heavyPulses = forceFailure ? 1 : HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Treatment (.heavyImpact): pulseCount = \(heavyPulses) (expected 3)")
+        if heavyPulses != 3 {
+            print("[TEST-CLICK] ❌ FAILED: .heavyImpact expected 3 pulses, got \(heavyPulses)")
+            exit(1)
+        }
+
+        let forceClickRule = GestureRule(name: "Test Force Rule", fingers: 3, direction: .forceClick, action: .runShellCommand, script: "true")
+        let resolvedForcePattern = forceFailure ? HapticPattern.softTick : Haptic.patternForRule(forceClickRule)
+        print("[TEST-CLICK] Force click default pattern resolution: \(resolvedForcePattern.rawValue) (expected \(HapticPattern.heavyImpact.rawValue))")
+        if resolvedForcePattern != .heavyImpact {
+            print("[TEST-CLICK] ❌ FAILED: Force click rule did not resolve to heavy_impact")
+            exit(1)
+        }
+
         // Cleanup hardware state
         zeroStates.withUnsafeBufferPointer { buf in
             GLDTSimulateTouchStatesForTest(buf.baseAddress, 0, 0)

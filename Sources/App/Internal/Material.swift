@@ -15,7 +15,7 @@ struct Material: Codable, Equatable {
     var strengths: [HapticStrength]
     /// Ticks-per-second ceiling (anti-buzz).
     var maxTickRate: Double
-    /// 0...1 randomisation of tooth spacing (sand/bouclé feel irregular).
+    /// 0...1 randomisation of tooth spacing (grit/bouclé feel irregular).
     var jitter: Double
     /// Ticks per cluster; <= 1 disables (even spacing).
     var burst: Int
@@ -55,37 +55,50 @@ struct Material: Codable, Equatable {
 // ─────────────────────────────────────────────
 
 extension Material {
-    /// Sparse whisper — a polished, near-frictionless surface with rare micro-ticks.
-    static let glass = Material(toothMM: 8.0, strengths: [.weak],
-                                maxTickRate: 10)
-    /// Dense and velvety soft — fine cushioned continuous weave.
-    static let felt = Material(toothMM: 2.2, strengths: [.weak, .weak, .medium],
-                               maxTickRate: 26, jitter: 0.12)
-    /// Dry fibrous rasp — crisp tactile resistance like high-grade sketchbook paper.
-    static let paper = Material(toothMM: 2.8, strengths: [.weak, .medium],
-                                maxTickRate: 22, jitter: 0.18)
-    /// Organic directional grain with distinct knot pulses.
-    static let wood = Material(
-        toothMM: 4.2,
-        strengths: [.medium, .medium, .medium, .medium, .medium, .strong],
-        maxTickRate: 18, jitter: 0.08)
-    /// Coarse and tactile — loose granular crunches under the finger.
-    static let sand = Material(toothMM: 3.5, strengths: [.weak, .medium, .strong],
-                               maxTickRate: 16, jitter: 0.42)
-    /// Structured textile — woven clusters with breathable gaps.
-    static let boucle = Material(toothMM: 4.6, strengths: [.weak, .weak, .medium],
-                                 maxTickRate: 14, jitter: 0.14,
-                                 burst: 2, burstGapTeeth: 3)
+    // Tick density matches Feel My Mac (~25–40 ticks/s at a normal glide,
+    // measured from a recording). Feature surfaces (pebbled, grit, grids)
+    // use a fine tooth and a high ceiling: the field is silent between
+    // features, so the surface itself sets the rhythm.
 
-    /// (config key, material), in UI order.
+    /// Dense, soft, low-contrast fibre — a continuous cushioned weave.
+    static let felt = Material(toothMM: 3.2, strengths: [.weak, .weak, .medium],
+                               maxTickRate: 40, jitter: 0.12)
+    /// Irregular loop clusters — lumpiness comes from the loop map's gaps.
+    static let boucle = Material(toothMM: 2.4, strengths: [.weak, .weak, .medium],
+                                 maxTickRate: 40, jitter: 0.14)
+    /// Rounded stones — roll up each dome, firm crown, silent mortar.
+    static let pebbled = Material(toothMM: 2.0, strengths: [.medium],
+                                  maxTickRate: 120, jitter: 0.05)
+    /// Dense fine grains — light, quick, irregular.
+    static let finegrit = Material(toothMM: 1.2, strengths: [.weak],
+                                   maxTickRate: 120, jitter: 0.3)
+    /// Cushioned square ridges.
+    static let softgrid = Material(toothMM: 1.5, strengths: [.weak],
+                                   maxTickRate: 120)
+    /// Crisp graph-paper lines, one tick per line crossed.
+    static let linegrid = Material(toothMM: 1.0, strengths: [.medium],
+                                   maxTickRate: 120)
+
+    /// (config key, material), in UI order — Feel My Mac's surface list.
     static let presets: [(name: String, material: Material)] = [
-        ("glass",  .glass),
-        ("felt",   .felt),
-        ("paper",  .paper),
-        ("wood",   .wood),
-        ("sand",   .sand),
-        ("boucle", .boucle),
+        ("felt",     .felt),
+        ("boucle",   .boucle),
+        ("pebbled",  .pebbled),
+        ("finegrit", .finegrit),
+        ("softgrid", .softgrid),
+        ("linegrid", .linegrid),
     ]
+
+    /// UI name for a preset key ("finegrit" → "Fine grit").
+    static func displayName(for key: String) -> String {
+        switch key.lowercased() {
+        case "boucle":   return "Bouclé"
+        case "finegrit": return "Fine grit"
+        case "softgrid": return "Soft grid"
+        case "linegrid": return "Line grid"
+        default:         return key.capitalized
+        }
+    }
 
     /// Case-insensitive lookup; nil for unknown names.
     static func preset(named name: String) -> Material? {
@@ -128,7 +141,7 @@ struct SurfaceFeelSettings: Equatable {
     var enabled: Bool = false
     /// Active finger scope: both (1 finger + scroll), cursor (1 finger only), or scroll (2 fingers only).
     var contactScope: SurfaceFeelContactScope = .both
-    /// Global surface material: a preset name ("felt", "glass", …).
+    /// Global surface material: a preset name ("felt", "pebbled", …).
     var material: String = "felt"
     /// 0...1 — caps how strong texture pulses may get.
     var intensity: Double = 0.8

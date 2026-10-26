@@ -50,42 +50,45 @@ extension HapticStrength: Comparable {
 
 /// A named, composable haptic: a sequence of pulses with millisecond offsets.
 enum HapticPattern: String, CaseIterable, Codable {
-    case none       = "none"
-    case softTick   = "soft_tick"
-    case tap        = "tap"
-    case knock      = "knock"
-    case doubleTap  = "double_tap"
-    case tripleBuzz = "triple_buzz"
-    case rising     = "rising"
-    case falling    = "falling"
-    case heartbeat  = "heartbeat"
+    case none        = "none"
+    case softTick    = "soft_tick"
+    case tap         = "tap"
+    case knock       = "knock"
+    case heavyImpact = "heavy_impact"
+    case doubleTap   = "double_tap"
+    case tripleBuzz  = "triple_buzz"
+    case rising      = "rising"
+    case falling     = "falling"
+    case heartbeat   = "heartbeat"
 
     var displayName: String {
         switch self {
-        case .none:       return "None"
-        case .softTick:   return "Soft Tick"
-        case .tap:        return "Tap"
-        case .knock:      return "Knock"
-        case .doubleTap:  return "Double Tap"
-        case .tripleBuzz: return "Triple Buzz"
-        case .rising:     return "Rising"
-        case .falling:    return "Falling"
-        case .heartbeat:  return "Heartbeat"
+        case .none:        return "None"
+        case .softTick:    return "Soft Tick"
+        case .tap:         return "Tap"
+        case .knock:       return "Knock"
+        case .heavyImpact: return "Heavy Impact"
+        case .doubleTap:   return "Double Tap"
+        case .tripleBuzz:  return "Triple Buzz"
+        case .rising:      return "Rising"
+        case .falling:     return "Falling"
+        case .heartbeat:   return "Heartbeat"
         }
     }
 
     /// (millisecond offset from start, pulse strength)
     var steps: [(ms: Int, strength: HapticStrength)] {
         switch self {
-        case .none:       return []
-        case .softTick:   return [(0, .weak)]
-        case .tap:        return [(0, .medium)]
-        case .knock:      return [(0, .strong)]
-        case .doubleTap:  return [(0, .medium), (90, .medium)]
-        case .tripleBuzz: return [(0, .weak), (55, .weak), (110, .weak)]
-        case .rising:     return [(0, .weak), (70, .medium), (140, .strong)]
-        case .falling:    return [(0, .strong), (70, .medium), (140, .weak)]
-        case .heartbeat:  return [(0, .strong), (180, .strong)]
+        case .none:        return []
+        case .softTick:    return [(0, .weak)]
+        case .tap:         return [(0, .medium)]
+        case .knock:       return [(0, .strong)]
+        case .heavyImpact: return [(0, .strong), (45, .strong), (90, .strong)]
+        case .doubleTap:   return [(0, .medium), (90, .medium)]
+        case .tripleBuzz:  return [(0, .weak), (55, .weak), (110, .weak)]
+        case .rising:      return [(0, .weak), (70, .medium), (140, .strong)]
+        case .falling:     return [(0, .strong), (70, .medium), (140, .weak)]
+        case .heartbeat:   return [(0, .strong), (180, .strong)]
         }
     }
 }
@@ -100,6 +103,7 @@ enum HapticEvent: String, CaseIterable {
     case destructiveAction = "destructive_action"   // quit, force-quit, close, empty trash
     case windowAction      = "window_action"        // snap, minimize, fullscreen, move…
     case otherAction       = "other_action"         // shortcuts, media, apps, everything else
+    case forceClick        = "force_click"
     case switcherOpen      = "switcher_open"
     case switcherStep      = "switcher_step"
     case switcherCommit    = "switcher_commit"
@@ -110,6 +114,7 @@ enum HapticEvent: String, CaseIterable {
         case .destructiveAction: return "Quit & Close Actions"
         case .windowAction:      return "Window Actions"
         case .otherAction:       return "Other Actions"
+        case .forceClick:        return "Force Click"
         case .switcherOpen:      return "App Switcher Open"
         case .switcherStep:      return "App Switcher Step"
         case .switcherCommit:    return "App Switcher Commit"
@@ -124,6 +129,7 @@ enum HapticEvent: String, CaseIterable {
         case .destructiveAction: return .falling
         case .windowAction:      return .tap
         case .otherAction:       return .softTick
+        case .forceClick:        return .heavyImpact
         case .switcherOpen:      return .rising
         case .switcherStep:      return .softTick
         case .switcherCommit:    return .doubleTap

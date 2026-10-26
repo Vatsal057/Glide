@@ -107,25 +107,12 @@ final class MaterialPlayer {
 
         // ── Travel in millimetres.
         var deltaMM = 0.0
-        var dirFactor = 1.0
+        let prevX = st.hasLastPosition ? st.lastX : x
+        let prevY = st.hasLastPosition ? st.lastY : y
         if st.hasLastPosition {
             let dx = Double(x - st.lastX) * mmPerUnitX
             let dy = Double(y - st.lastY) * mmPerUnitY
             deltaMM = (dx * dx + dy * dy).squareRoot()
-
-            // Directional grain anisotropy:
-            // For directional textures like wood (horizontal grain bands),
-            // moving vertically across grain crosses ridges (higher effective travel),
-            // while moving horizontally along grain feels smoother.
-            if render.fieldKey == "wood" && deltaMM > 0.001 {
-                let absX = abs(dx)
-                let absY = abs(dy)
-                let total = absX + absY
-                if total > 0.0001 {
-                    let crossRatio = absY / total // 1.0 = across grain, 0.0 = along grain
-                    dirFactor = 0.70 + 0.65 * crossRatio
-                }
-            }
         }
         st.lastX = x
         st.lastY = y
@@ -145,7 +132,7 @@ final class MaterialPlayer {
 
         // ── Jitter: perturb the fed distance so tooth spacing feels irregular
         //    (stick-slip is stochastic, not metronomic).
-        var fed = deltaMM * dirFactor
+        var fed = deltaMM
         if material.jitter > 0 {
             let j = (Double.random(in: 0...1) * 2 - 1) * material.jitter
             fed = max(fed * (1 + j), 0)
@@ -164,9 +151,14 @@ final class MaterialPlayer {
         }
 
         let presetStrengths = material.effectiveStrengths
-        for _ in 0..<emitCount {
-            // ── Sample the relief field at the finger's position.
-            let (h, _) = HapticField.sample(material: render.fieldKey, x: x, y: y)
+        for k in stride(from: 1, through: emitCount, by: 1) {
+            // ── Sample the relief field where this tooth falls along the
+            //    frame's stroke, so thin features (grid lines, grit) between
+            //    MT frames are still hit.
+            let t = Float(k) / Float(emitCount)
+            let (h, _) = HapticField.sample(material: render.fieldKey,
+                                            x: prevX + (x - prevX) * t,
+                                            y: prevY + (y - prevY) * t)
 
             // ── Soft response: temporal smoothing of the relief signal.
             //    Crisp follows the field instantly; soft lengthens each

@@ -56,7 +56,7 @@ struct FeelTab: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
 
-            explainer("Plays continuous tactile textures and procedural sound under your finger as it moves across the trackpad — like felt, paper, wood, glass, or sand.\n\nIt never interferes with Glide's gestures: TrackPoint and Edge Controls keep their own feel, while cursor movement and scrolling get the surface material.")
+            explainer("Plays continuous tactile textures and procedural sound under your finger as it moves across the trackpad — like felt, bouclé, pebbles, fine grit, or a grid.\n\nIt never interferes with Glide's gestures: TrackPoint and Edge Controls keep their own feel, while cursor movement and scrolling get the surface material.")
         }
     }
 
@@ -187,7 +187,7 @@ struct FeelTab: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(name == "boucle" ? "Bouclé" : name.capitalized)
+                        Text(Material.displayName(for: name))
                             .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundColor(.primary)
                         Spacer()
@@ -456,7 +456,7 @@ private struct ResponseMapView: View {
     private let canvasDimension: CGFloat = 300
 
     private var displayName: String {
-        materialKey.lowercased() == "boucle" ? "Bouclé" : materialKey.capitalized
+        Material.displayName(for: materialKey)
     }
 
     var body: some View {

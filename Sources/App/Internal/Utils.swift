@@ -12,6 +12,9 @@ enum Haptic {
         if let pattern = rule.hapticPattern {
             return pattern
         }
+        if rule.direction == .forceClick {
+            return Settings.shared.hapticPattern(for: .forceClick)
+        }
         switch rule.action {
         case .doNothing:
             return .none
@@ -56,6 +59,7 @@ enum Haptic {
     static func switcherOpen()   { HapticEngine.shared.play(event: .switcherOpen) }
     static func switcherCommit() { HapticEngine.shared.play(event: .switcherCommit) }
     static func reciprocal()     { HapticEngine.shared.play(event: .reciprocal) }
+    static func forceClick()     { HapticEngine.shared.play(event: .forceClick) }
 }
 import Foundation
 
