@@ -1389,9 +1389,11 @@ struct GestureApp: App {
         .menuBarExtraStyle(.menu)
 
         Window("Glide Preferences", id: "preferences") {
-            PreferencesWindow()
-                .environmentObject(preferencesStore)
-                .environmentObject(engineBridge)
+            ReleasedWhenClosed {
+                PreferencesWindow()
+                    .environmentObject(preferencesStore)
+                    .environmentObject(engineBridge)
+            }
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)

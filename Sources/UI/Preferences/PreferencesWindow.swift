@@ -150,3 +150,21 @@ struct PreferencesWindow: View {
         .padding(.bottom, 10)
     }
 }
+
+/// SwiftUI keeps a closed `Window` scene's view tree alive for the rest of the
+/// session — ~14 MB of live objects for Preferences, still observing the store,
+/// in a menu bar app that runs all day. Renders the content only while open.
+struct ReleasedWhenClosed<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State private var isOpen = false
+
+    var body: some View {
+        // ZStack, not Group: Group would attach the handlers to each branch,
+        // and the outgoing branch's onDisappear would flip `isOpen` straight back.
+        ZStack {
+            if isOpen { content() } else { Color.clear }
+        }
+        .onAppear { isOpen = true }
+        .onDisappear { isOpen = false }
+    }
+}

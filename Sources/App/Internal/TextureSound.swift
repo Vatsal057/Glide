@@ -115,10 +115,8 @@ final class TextureSound {
 
     private func applySettings(enabled: Bool, volume: Double, materialKey: String,
                                profile: SoundProfile, tone: Double) {
-        var shouldStart = false
         var shouldStop = false
         lock.lock()
-        shouldStart = enabled && !self.enabled
         shouldStop = !enabled && self.enabled
         self.enabled = enabled
         self.volume = volume
@@ -130,16 +128,25 @@ final class TextureSound {
         }
         lock.unlock()
 
-        ensureEngine()
-        applyTone()
-        if shouldStart || enabled {
+        // Sound off: build nothing. The engine and every material's voices
+        // used to be created at launch whether or not sound was ever enabled.
+        if enabled {
+            ensureEngine()
+            applyTone()
             startEngineIfNeeded()
         } else if shouldStop {
-            lock.lock()
-            let eng = engine
-            lock.unlock()
-            eng?.pause()
+            pauseEngine()
         }
+    }
+
+    /// Main thread only.
+    private func pauseEngine() {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        lock.lock()
+        let eng = engine
+        lock.unlock()
+        eng?.pause()
     }
 
     /// Tone slider → master acoustic lowpass cutoff, 700 Hz … 3200 Hz.
@@ -167,6 +174,25 @@ final class TextureSound {
             node.stop()
             node.play()
         }
+        armIdleTimer()
+    }
+
+    /// Idle watchdog: pauses the engine after silence so the feature costs
+    /// nothing when the finger is still. Lives only while the engine runs —
+    /// it used to tick once a second for the life of the process.
+    /// Main thread only.
+    private func armIdleTimer() {
+        guard idleTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
+            [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            let idle = CFAbsoluteTimeGetCurrent() - self.lastTick > Self.idleStopAfter
+            self.lock.unlock()
+            if idle { self.pauseEngine() }
+        }
+        timer.tolerance = 0.5
+        idleTimer = timer
     }
 
     // MARK: - Tick playback (multitouch thread)
@@ -241,6 +267,7 @@ final class TextureSound {
         let playBlock = { [weak self] in
             guard let self else { return }
             self.ensureEngine()
+            self.applyTone()
             self.startEngineIfNeeded()
             self.lock.lock()
             self.lastTick = CFAbsoluteTimeGetCurrent()
@@ -299,19 +326,6 @@ final class TextureSound {
             voiceStart.append(-1e9)
         }
         engine = eng
-
-        // Idle watchdog: pause the engine after silence so the feature
-        // costs nothing when the finger is still.
-        idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
-            [weak self] _ in
-            guard let self else { return }
-            self.lock.lock()
-            let shouldIdle = (self.engine?.isRunning ?? false)
-                && (CFAbsoluteTimeGetCurrent() - self.lastTick > Self.idleStopAfter)
-            self.lock.unlock()
-            if shouldIdle { self.engine?.pause() }
-        }
     }
 
     private func strengthGain(_ s: HapticStrength) -> Double {

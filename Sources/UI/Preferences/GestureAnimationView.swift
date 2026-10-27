@@ -30,6 +30,7 @@ struct GestureAnimationView: View {
     var showLabel: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
 
     // Dimensions calibrated to match macOS System Settings preview aspect ratio
     private let trackpadWidth: CGFloat = 218
@@ -102,7 +103,10 @@ struct GestureAnimationView: View {
                 if reduceMotion {
                     staticGestureContent
                 } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+                    // Was `.animation(minimumInterval: 1/60)`: display-link driven,
+                    // so every screen refresh re-laid out the whole Preferences
+                    // window (~23% CPU) — and kept doing it in the background.
+                    TimelineView(PreviewSchedule(paused: controlActiveState == .inactive)) { context in
                         let time = context.date.timeIntervalSinceReferenceDate
                         let progress = (time.truncatingRemainder(dividingBy: cycleDuration)) / cycleDuration
                         animatedGestureContent(progress: progress)
@@ -783,5 +787,19 @@ struct GestureAnimationView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
+    }
+}
+
+/// 30 Hz on a plain timer while the window is active; one still frame otherwise.
+private struct PreviewSchedule: TimelineSchedule {
+    var paused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        if paused || mode == .lowFrequency { return AnyIterator([start].makeIterator()) }
+        var next = start
+        return AnyIterator {
+            defer { next += 1.0 / 30.0 }
+            return next
+        }
     }
 }
