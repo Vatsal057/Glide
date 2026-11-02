@@ -90,6 +90,16 @@ struct GeneralTab: View {
             }
 
             if store.hapticFeedbackEnabled {
+                LabeledContent {
+                    Slider(value: Binding(get: { store.hapticStrength }, set: store.updateHapticStrength),
+                           in: 0...1) { editing in
+                        if !editing { HapticEngine.shared.play(.coinDrop) }   // feel the new level
+                    }
+                } label: {
+                    RowLabel(title: "Pattern strength",
+                             info: "How hard waveform patterns (Soft Tick, Tap, Knock, Heavy Impact, Double Tap, Triple Buzz, Rising, Falling, Heartbeat, Coin Drop, Rebound, Fireworks and Spring) play. The far right is the trackpad's maximum.")
+                }
+
                 DisclosureGroup("Customize patterns") {
                     ForEach(HapticEvent.allCases, id: \.self) { event in
                         Picker(event.displayName, selection: Binding(

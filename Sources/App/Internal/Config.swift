@@ -26,6 +26,7 @@ struct GlideConfig {
     struct Preferences {
         var windowTargeting: String = "Focused Window First"
         var hapticFeedback: Bool = true
+        var hapticStrength: Double = 0.5
         var debugLogging: Bool = false
         var launchAtLogin: Bool = false
         var autoDisableNativeGestures: Bool = false
@@ -203,6 +204,7 @@ extension GlideConfig {
 
         cfg.preferences.windowTargeting  = s.windowTargetingMode.rawValue
         cfg.preferences.hapticFeedback   = s.hapticFeedbackEnabled
+        cfg.preferences.hapticStrength   = s.hapticStrength
         cfg.haptics = Dictionary(uniqueKeysWithValues: s.hapticAssignments.map { ($0.key.rawValue, $0.value.rawValue) })
         let sf = s.surfaceFeel
         cfg.surfaceFeel.enabled = sf.enabled
@@ -600,6 +602,7 @@ enum GlideConfigSerializer {
             "  preferences:",
             "    window_targeting: \"\(config.preferences.windowTargeting)\"",
             "    haptic_feedback: \(config.preferences.hapticFeedback ? "true" : "false")",
+            "    haptic_strength: \(String(format: "%.2f", config.preferences.hapticStrength))",
             "    debug_logging: \(config.preferences.debugLogging ? "true" : "false")",
             "    launch_at_login: \(config.preferences.launchAtLogin ? "true" : "false")",
             "    auto_disable_native_gestures: \(config.preferences.autoDisableNativeGestures ? "true" : "false")",
@@ -939,6 +942,7 @@ enum GlideConfigParser {
             switch key {
             case "window_targeting": prefs.windowTargeting = stringVal(val) ?? prefs.windowTargeting
             case "haptic_feedback":  prefs.hapticFeedback  = boolVal(val)   ?? prefs.hapticFeedback
+            case "haptic_strength":  prefs.hapticStrength  = doubleVal(val) ?? prefs.hapticStrength
             case "debug_logging":    prefs.debugLogging    = boolVal(val)   ?? prefs.debugLogging
             case "launch_at_login":  prefs.launchAtLogin   = boolVal(val)   ?? prefs.launchAtLogin
             case "auto_disable_native_gestures": prefs.autoDisableNativeGestures = boolVal(val) ?? prefs.autoDisableNativeGestures

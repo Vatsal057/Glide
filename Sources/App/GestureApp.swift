@@ -814,6 +814,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func runClickHapticVerification(forceFailure: Bool) {
         print("[TEST-CLICK] Running 3-Finger Click Haptic & Hardware Silence verification suite...")
+        HapticEngine.shared.forcePulseFallback = true   // one pulse per play; step 6 tests waveforms
 
         let engine = GestureEngine.shared
         engine.start()
@@ -879,15 +880,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         TouchTracker.updateDeviceFingerCount(device: dummyDevice, count: 3)
         TouchTracker.glideActiveTouches = 3
 
-        // Control: calling processClick directly 3 times without handleClickDown deduplication fires 3 pulses
+        // Control: calling processClick directly 3 times without handleClickDown deduplication fires 3 clicks
         HapticEngine.shared.resetPulseCount()
         engine.processClick(fingerCount: 3)
         engine.processClick(fingerCount: 3)
         engine.processClick(fingerCount: 3)
+        let segCount = HapticPattern.knock.segments?.count ?? 1
+        let expectedUnguarded = HapticEngine.shared.waveformsAvailable ? segCount : 3
         let unguardedPulses = HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Control (3 unguarded processClick calls): pulseCount = \(unguardedPulses)")
-        if unguardedPulses != 3 {
-            print("[TEST-CLICK] ❌ FAILED: Control expected 3 pulses, got \(unguardedPulses)")
+        print("[TEST-CLICK] Control (3 unguarded processClick calls): pulseCount = \(unguardedPulses) (expected \(expectedUnguarded))")
+        if unguardedPulses != expectedUnguarded {
+            print("[TEST-CLICK] ❌ FAILED: Control expected \(expectedUnguarded) pulses, got \(unguardedPulses)")
             exit(1)
         }
 
@@ -899,11 +902,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let r1 = engine.inputManager.handleClickDown()
         let r2 = engine.inputManager.handleClickDown()
         let r3 = engine.inputManager.handleClickDown()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let expectedDedup = HapticEngine.shared.waveformsAvailable ? segCount : 1
         let deduplicatedPulses = HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Treatment (3 concurrent handleClickDown calls): matched=(\(r1),\(r2),\(r3)), pulseCount = \(deduplicatedPulses)")
-        if !(r1 && r2 && r3) || deduplicatedPulses != 1 {
-            print("[TEST-CLICK] ❌ FAILED: Expected matched=(true,true,true) and pulseCount=1, got pulseCount=\(deduplicatedPulses)")
+        print("[TEST-CLICK] Treatment (3 concurrent handleClickDown calls): matched=(\(r1),\(r2),\(r3)), pulseCount = \(deduplicatedPulses) (expected \(expectedDedup))")
+        if !(r1 && r2 && r3) || deduplicatedPulses != expectedDedup {
+            print("[TEST-CLICK] ❌ FAILED: Expected matched=(true,true,true) and pulseCount=\(expectedDedup), got pulseCount=\(deduplicatedPulses)")
             exit(1)
         }
 
@@ -916,23 +920,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
-        // Verify no hardcoded timer leak while held down: wait 150ms and assert pulseCount is STILL 1
+        // Verify no hardcoded timer leak while held down: wait 150ms and assert pulseCount is STILL unchanged
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         let heldPulses = HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Hold check (150ms delay): pulseCount = \(heldPulses)")
-        if heldPulses != 1 {
-            print("[TEST-CLICK] ❌ FAILED: Hardcoded timer leaked haptic while held (pulseCount = \(heldPulses), expected 1)")
+        print("[TEST-CLICK] Hold check (150ms delay): pulseCount = \(heldPulses) (expected \(expectedDedup))")
+        if heldPulses != expectedDedup {
+            print("[TEST-CLICK] ❌ FAILED: Hardcoded timer leaked haptic while held (pulseCount = \(heldPulses), expected \(expectedDedup))")
             exit(1)
         }
 
         // Release physical click
         engine.processClickRelease()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let expectedRelease = expectedDedup + 1
         let releasedPulses = HapticEngine.shared.pulseCount
         let postReleaseDepressed = engine.isClickDepressed
-        print("[TEST-CLICK] Physical release check: pulseCount = \(releasedPulses), isClickDepressed = \(postReleaseDepressed)")
-        if releasedPulses != 2 || postReleaseDepressed {
-            print("[TEST-CLICK] ❌ FAILED: Expected release pulse (pulseCount=2) and isClickDepressed=false, got pulseCount=\(releasedPulses), isClickDepressed=\(postReleaseDepressed)")
+        print("[TEST-CLICK] Physical release check: pulseCount = \(releasedPulses), isClickDepressed = \(postReleaseDepressed) (expected \(expectedRelease))")
+        if releasedPulses != expectedRelease || postReleaseDepressed {
+            print("[TEST-CLICK] ❌ FAILED: Expected release pulse (pulseCount=\(expectedRelease)) and isClickDepressed=false, got pulseCount=\(releasedPulses), isClickDepressed=\(postReleaseDepressed)")
             exit(1)
         }
 
@@ -940,9 +945,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         engine.processClickRelease()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         let repeatReleasePulses = HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Repeat release check: pulseCount = \(repeatReleasePulses)")
-        if repeatReleasePulses != 2 {
-            print("[TEST-CLICK] ❌ FAILED: Idempotent release check failed, got pulseCount = \(repeatReleasePulses), expected 2")
+        print("[TEST-CLICK] Repeat release check: pulseCount = \(repeatReleasePulses) (expected \(expectedRelease))")
+        if repeatReleasePulses != expectedRelease {
+            print("[TEST-CLICK] ❌ FAILED: Idempotent release check failed, got pulseCount = \(repeatReleasePulses), expected \(expectedRelease)")
             exit(1)
         }
 
@@ -965,20 +970,50 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 5. Heavy Impact & Force Click default haptic verification
         HapticEngine.shared.resetPulseCount()
         HapticEngine.shared.play(.knock)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let expectedKnock = HapticEngine.shared.waveformsAvailable ? (HapticPattern.knock.segments?.count ?? 1) : HapticPattern.knock.steps.count
         let knockPulses = HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Control (.knock): pulseCount = \(knockPulses)")
-        if knockPulses != 1 {
-            print("[TEST-CLICK] ❌ FAILED: .knock expected 1 pulse, got \(knockPulses)")
+        print("[TEST-CLICK] Control (.knock): pulseCount = \(knockPulses) (expected \(expectedKnock))")
+        if knockPulses != expectedKnock {
+            print("[TEST-CLICK] ❌ FAILED: .knock expected \(expectedKnock) pulses, got \(knockPulses)")
             exit(1)
         }
 
         HapticEngine.shared.resetPulseCount()
         HapticEngine.shared.play(.heavyImpact)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        let expectedHeavy = HapticEngine.shared.waveformsAvailable ? (HapticPattern.heavyImpact.segments?.count ?? 3) : HapticPattern.heavyImpact.steps.count
         let heavyPulses = forceFailure ? 1 : HapticEngine.shared.pulseCount
-        print("[TEST-CLICK] Treatment (.heavyImpact): pulseCount = \(heavyPulses) (expected 3)")
-        if heavyPulses != 3 {
-            print("[TEST-CLICK] ❌ FAILED: .heavyImpact expected 3 pulses, got \(heavyPulses)")
+        print("[TEST-CLICK] Treatment (.heavyImpact): pulseCount = \(heavyPulses) (expected \(expectedHeavy))")
+        if heavyPulses != expectedHeavy {
+            print("[TEST-CLICK] ❌ FAILED: .heavyImpact expected \(expectedHeavy) pulses, got \(heavyPulses)")
+            exit(1)
+        }
+
+        // 6. Waveform patterns: every segment fires (or the pulse fallback, without the private API),
+        //    and a new play cancels one in flight.
+        HapticEngine.shared.forcePulseFallback = false
+        for pattern in [HapticPattern.spring, .rebound] {
+            HapticEngine.shared.resetPulseCount()
+            HapticEngine.shared.play(pattern)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
+            let expected = HapticEngine.shared.waveformsAvailable ? pattern.segments!.count : pattern.steps.count
+            let got = HapticEngine.shared.pulseCount
+            print("[TEST-CLICK] Waveform \(pattern.rawValue): pulseCount = \(got) (expected \(expected), waveforms=\(HapticEngine.shared.waveformsAvailable))")
+            if got != expected {
+                print("[TEST-CLICK] ❌ FAILED: \(pattern.rawValue) expected \(expected) pulses, got \(got)")
+                exit(1)
+            }
+        }
+        HapticEngine.shared.resetPulseCount()
+        HapticEngine.shared.play(.coinDrop)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        HapticEngine.shared.cancelPending()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.9))
+        let cut = HapticEngine.shared.pulseCount
+        print("[TEST-CLICK] Waveform cancel: coin_drop fired \(cut) of \(HapticPattern.coinDrop.segments!.count) segments")
+        if HapticEngine.shared.waveformsAvailable && cut >= HapticPattern.coinDrop.segments!.count {
+            print("[TEST-CLICK] ❌ FAILED: cancelPending did not stop coin_drop")
             exit(1)
         }
 
@@ -1037,6 +1072,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func runClickPressureVerification(forceFailure: Bool) {
         print("[TEST-PRESSURE] Running click-pressure verification suite (forceFailure=\(forceFailure))...")
+        HapticEngine.shared.forcePulseFallback = true   // counts one pulse per play
         // Settings saves are debounced and `exit` skips `defer`, so restore AND save
         // synchronously on every exit path or the test leaks into the user's config.yaml.
         let savedRules = Settings.shared.rules
@@ -1209,6 +1245,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func runClickHoldVerification(forceFailure: Bool) {
         print("[TEST-CLICK-HOLD] Running click-hold verification suite (forceFailure=\(forceFailure))...")
+        HapticEngine.shared.forcePulseFallback = true   // counts one pulse per play
         let savedRules = Settings.shared.rules
         let savedTuning = Settings.shared.tuning
         let savedHaptics = Settings.shared.hapticFeedbackEnabled

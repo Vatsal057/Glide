@@ -999,6 +999,7 @@ final class Settings {
     private var _windowTargeting: WindowTargetingMode = .focusedThenCursor
     private var _hapticFeedback:  Bool                = true
     private var _hapticAssignments: [HapticEvent: HapticPattern] = HapticEvent.defaultAssignments
+    private var _hapticStrength: Double = 0.5
     /// Guards `_surfaceFeel` — the multitouch thread reads it through
     /// TouchTracker's snapshot cache (same pattern as `_tuning`).
     private let surfaceFeelLock = NSLock()
@@ -1055,6 +1056,13 @@ final class Settings {
     var hapticAssignments: [HapticEvent: HapticPattern] {
         get { _hapticAssignments }
         set { _hapticAssignments = newValue; GlideConfigStore.shared.scheduleSave() }
+    }
+
+    /// 0…1 strength of the waveform patterns (Coin Drop, Rebound, Fireworks, Spring).
+    /// 1 = hardware ceiling.
+    var hapticStrength: Double {
+        get { _hapticStrength }
+        set { _hapticStrength = min(max(newValue, 0), 1); GlideConfigStore.shared.scheduleSave() }
     }
 
     func hapticPattern(for event: HapticEvent) -> HapticPattern {
@@ -1135,6 +1143,7 @@ final class Settings {
         tuningLock.lock(); _tuning = normalizedTuning; tuningLock.unlock()
         _windowTargeting = WindowTargetingMode(rawValue: config.preferences.windowTargeting) ?? .focusedThenCursor
         _hapticFeedback  = config.preferences.hapticFeedback
+        _hapticStrength  = min(max(config.preferences.hapticStrength, 0), 1)
         _hapticAssignments = HapticEvent.defaultAssignments.merging(
             config.haptics.compactMap { key, value -> (HapticEvent, HapticPattern)? in
                 guard let event = HapticEvent(rawValue: key), let pattern = HapticPattern(rawValue: value) else { return nil }

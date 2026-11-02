@@ -78,6 +78,11 @@ enum HapticPattern: String, CaseIterable, Codable {
     case rising      = "rising"
     case falling     = "falling"
     case heartbeat   = "heartbeat"
+    // Waveform patterns — custom actuations (see `segments`), scaled by the strength slider.
+    case coinDrop    = "coin_drop"
+    case rebound     = "rebound"
+    case fireworks   = "fireworks"
+    case spring      = "spring"
 
     var displayName: String {
         switch self {
@@ -91,10 +96,15 @@ enum HapticPattern: String, CaseIterable, Codable {
         case .rising:      return "Rising"
         case .falling:     return "Falling"
         case .heartbeat:   return "Heartbeat"
+        case .coinDrop:    return "Coin Drop"
+        case .rebound:     return "Rebound"
+        case .fireworks:   return "Fireworks"
+        case .spring:      return "Spring"
         }
     }
 
-    /// (millisecond offset from start, pulse strength)
+    /// (millisecond offset from start, pulse strength). For waveform patterns
+    /// this is the fallback played when custom actuations are unavailable.
     var steps: [(ms: Int, strength: HapticStrength)] {
         switch self {
         case .none:        return []
@@ -107,7 +117,199 @@ enum HapticPattern: String, CaseIterable, Codable {
         case .rising:      return [(0, .weak), (70, .medium), (140, .strong)]
         case .falling:     return [(0, .strong), (70, .medium), (140, .weak)]
         case .heartbeat:   return [(0, .strong), (180, .strong)]
+        case .coinDrop:    return [(0, .weak), (80, .weak), (160, .medium), (400, .strong),
+                                   (490, .medium), (545, .weak), (670, .weak)]
+        case .rebound:     return [(0, .strong), (112, .medium), (190, .medium), (245, .weak), (283, .weak)]
+        case .fireworks:   return [(0, .weak), (100, .weak), (200, .medium), (300, .strong),
+                                   (330, .weak), (380, .release), (420, .weak), (480, .release)]
+        case .spring:      return [(0, .medium), (40, .weak), (80, .release)]
         }
+    }
+
+    /// Custom-actuation timeline, or nil for the classic pulse patterns.
+    var segments: [WaveSegment]? {
+        switch self {
+        case .softTick:    return WaveSegment.softTick
+        case .tap:         return WaveSegment.tap
+        case .knock:       return WaveSegment.knock
+        case .heavyImpact: return WaveSegment.heavyImpact
+        case .doubleTap:   return WaveSegment.doubleTap
+        case .tripleBuzz:  return WaveSegment.tripleBuzz
+        case .rising:      return WaveSegment.rising
+        case .falling:     return WaveSegment.falling
+        case .heartbeat:   return WaveSegment.heartbeat
+        case .coinDrop:    return WaveSegment.coinDrop
+        case .rebound:     return WaveSegment.rebound
+        case .fireworks:   return WaveSegment.fireworks
+        case .spring:      return WaveSegment.spring
+        case .none:        return nil
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
+// MARK: - Waveform segments (custom actuations)
+// ─────────────────────────────────────────────
+
+/// One custom actuation: an optional Gaussian click plus up to 5 tones.
+/// Firmware limits, decoded from MTActuationCalculateWaveform's output:
+/// Gaussian ≤ 8 ms, amplitude byte 0…255; tones ≤ 10.6 ms, 94 Hz…8 kHz,
+/// amplitude 0…1 (byte 255). Each actuate call blocks until the previous
+/// waveform finishes, so back-to-back segments chain into a continuous tone.
+/// Amplitudes here are at gain 1; the strength slider scales them up to 8×.
+struct WaveSegment {
+    struct Tone { var kHz: Double; var amp: Double }
+    var click: Double = 0          // Gaussian amplitude, 0…255 at gain 1
+    var tones: [Tone] = []
+    var gapAfterMS: Double = 0     // silence after this segment
+
+    static func tone(_ kHz: Double, _ amp: Double, click: Double = 0, gap: Double = 0) -> WaveSegment {
+        WaveSegment(click: click, tones: [Tone(kHz: kHz, amp: amp)], gapAfterMS: gap)
+    }
+
+    /// Crisp tick: click 20 + 3.6 kHz tone, amp 0.01 (Apple's crisp edge trick).
+    static let softTick: [WaveSegment] = [
+        .tone(3.6, 0.01, click: 20)
+    ]
+
+    /// Soft tap with body: click 35 + 140 Hz tone, amp 0.08, one segment.
+    static let tap: [WaveSegment] = [
+        .tone(0.14, 0.08, click: 35)
+    ]
+
+    /// Knock: click 70 + 110 Hz tone, amp 0.15, plus one fading segment.
+    static let knock: [WaveSegment] = [
+        .tone(0.11, 0.15, click: 70),
+        .tone(0.11, 0.06)
+    ]
+
+    /// Heavy Impact: three heavy-thud recipes, 45 ms apart.
+    /// Heavy thud recipe: click 70 + 94 Hz tone (amp 0.25), then 2 more 94 Hz segments fading out (0.12, 0.05).
+    static let heavyImpact: [WaveSegment] = {
+        func thud(gap: Double) -> [WaveSegment] {
+            [
+                .tone(0.094, 0.25, click: 70),
+                .tone(0.094, 0.12),
+                .tone(0.094, 0.05, gap: gap)
+            ]
+        }
+        return thud(gap: 45) + thud(gap: 45) + thud(gap: 0)
+    }()
+
+    /// Double Tap: Tap, 90 ms gap, Tap.
+    static let doubleTap: [WaveSegment] = [
+        .tone(0.14, 0.08, click: 35, gap: 90),
+        .tone(0.14, 0.08, click: 35)
+    ]
+
+    /// Triple Buzz: three 220 Hz buzzes, 3 segments each, 30 ms gaps.
+    static let tripleBuzz: [WaveSegment] = {
+        func buzz(gap: Double) -> [WaveSegment] {
+            [
+                .tone(0.22, 0.10),
+                .tone(0.22, 0.10),
+                .tone(0.22, 0.10, gap: gap)
+            ]
+        }
+        return buzz(gap: 30) + buzz(gap: 30) + buzz(gap: 0)
+    }()
+
+    /// Rising: 25-segment sweep up, 120→300 Hz, amp 0.02→0.15.
+    static let rising: [WaveSegment] = (0..<25).map { i in
+        let t = Double(i) / 24.0
+        return .tone(0.12 + 0.18 * t, 0.02 + 0.13 * t)
+    }
+
+    /// Falling: 25-segment reverse sweep, 300→120 Hz, amp 0.15→0.02, ending in a soft 94 Hz thud.
+    static let falling: [WaveSegment] = {
+        var s = (0..<25).map { i -> WaveSegment in
+            let t = Double(i) / 24.0
+            return .tone(0.30 - 0.18 * t, 0.15 - 0.13 * t)
+        }
+        s.append(.tone(0.094, 0.08, click: 25))
+        return s
+    }()
+
+    /// Heartbeat: thud (strong), 120 ms gap, smaller thud, 400 ms rest. Lub-dub.
+    static let heartbeat: [WaveSegment] = [
+        // Lub (strong thud)
+        .tone(0.094, 0.25, click: 70),
+        .tone(0.094, 0.12),
+        .tone(0.094, 0.05, gap: 120),
+        // Dub (smaller thud)
+        .tone(0.11, 0.15, click: 45),
+        .tone(0.11, 0.07, gap: 400)
+    ]
+
+    /// Swelling 150→200 Hz hum, a heavy thunk with two damped bounces, then a ringing chime.
+    static let coinDrop: [WaveSegment] = {
+        var s = (0..<38).map { i -> WaveSegment in
+            let t = Double(i) / 37
+            return .tone(0.15 + 0.05 * t, 0.02 + 0.10 * min(t * 1.6, 1))
+        }
+        s += [.tone(0.094, 0.25, click: 70), .tone(0.094, 0.12), .tone(0.094, 0.05, gap: 90),
+              .tone(0.12, 0.08, click: 35, gap: 55), .tone(0.14, 0.04, click: 20, gap: 120)]
+        var a = 0.12
+        for _ in 0..<24 {
+            s.append(WaveSegment(tones: [Tone(kHz: 1.3, amp: a), Tone(kHz: 2.1, amp: a * 0.5)]))
+            a *= 0.88
+        }
+        return s
+    }()
+
+    /// A firm hit, then six bounces that come quicker and softer — a ball settling.
+    static let rebound: [WaveSegment] = {
+        var s: [WaveSegment] = [.tone(0.12, 0.2, click: 70), .tone(0.12, 0.1, gap: 160)]
+        var gap = 160.0, k = 1.0
+        for _ in 0..<6 {
+            k *= 0.72; gap *= 0.7
+            s.append(.tone(0.13, 0.15 * k, click: 50 * k, gap: gap))
+        }
+        return s
+    }()
+
+    /// Rising whistle, a big burst with a ringing body, then fading crackles.
+    static let fireworks: [WaveSegment] = {
+        var s = (0..<28).map { i -> WaveSegment in
+            let t = Double(i) / 27
+            return .tone(0.12 + 0.2 * t, 0.01 + 0.11 * pow(t, 1.5))
+        }
+        s.append(WaveSegment(click: 70, tones: [Tone(kHz: 0.094, amp: 0.3), Tone(kHz: 0.15, amp: 0.2)]))
+        for k in 0..<4 { s.append(.tone(0.094, 0.2 * pow(0.6, Double(k)))) }
+        s[s.count - 1].gapAfterMS = 40
+        // Fixed "random" crackle so it plays identically every time.
+        let crackles: [(kHz: Double, gap: Double)] = [(0.32, 25), (0.26, 50), (0.38, 15), (0.29, 60),
+            (0.35, 20), (0.25, 40), (0.4, 30), (0.3, 55), (0.27, 18), (0.36, 45), (0.31, 35), (0.28, 0)]
+        for (i, c) in crackles.enumerated() {
+            let k = pow(0.85, Double(i))
+            s.append(.tone(c.kHz, 0.05 * k, click: 35 * k, gap: c.gap))
+        }
+        return s
+    }()
+
+    /// Metal clunk with no click edge: a 130 Hz ring that sags in pitch, plus
+    /// inharmonic overtones (2.76×, 5.4× — struck-bar ratios) dying faster.
+    static let spring: [WaveSegment] = (0..<20).map { i in
+        let n = Double(i)
+        let attack = i == 0 ? 0.6 : 1.0
+        let f = 0.13 - 0.015 * n / 19
+        return WaveSegment(tones: [
+            Tone(kHz: f,        amp: 0.25 * pow(0.86, n) * attack),
+            Tone(kHz: f * 2.76, amp: 0.12 * pow(0.70, n) * attack),
+            Tone(kHz: f * 5.4,  amp: 0.06 * pow(0.55, n) * attack),
+        ])
+    }
+
+    /// Firmware dictionary for this segment at `gain` (clamped to the hardware byte range).
+    func dictionary(gain: Double) -> CFDictionary {
+        [
+            "BaseWaveform": ["Type": "Gaussian", "Amplitude": min(click * gain, 255),
+                             "DurationMS": click > 0 ? 8.0 : 6.0],
+            "Tones": tones.map { ["Type": "Sine", "FrequencykHz": $0.kHz, "DurationMS": 10.6,
+                                  "Amplitude": min($0.amp * gain, 1.0), "DelayMS": 0.0] },
+            "BaseMultipliers": ["Light": 1.0, "Medium": 1.0, "Firm": 1.0],
+            "ToneMultipliers": ["Light": 1.0, "Medium": 1.0, "Firm": 1.0],
+        ] as NSDictionary as CFDictionary
     }
 }
 
@@ -178,11 +380,41 @@ final class HapticEngine {
     private typealias CreateFn  = @convention(c) (UInt64) -> Unmanaged<CFTypeRef>?
     private typealias OpenFn    = @convention(c) (CFTypeRef) -> Int32
     private typealias ActuateFn = @convention(c) (CFTypeRef, Int32, UInt32, Float, Float) -> Int32
+    private typealias WaveFromDictFn = @convention(c) (CFDictionary, UnsafeRawPointer?) -> Unmanaged<CFTypeRef>?
+    private typealias WaveActuateFn = @convention(c) (CFTypeRef, CFTypeRef, UInt32, Float, Float) -> Int32
 
     private var fnCreate:  CreateFn?
     private var fnOpen:    OpenFn?
     private var fnActuate: ActuateFn?
+    private var fnWaveFromDict: WaveFromDictFn?
+    private var fnWaveActuate:  WaveActuateFn?
     private var actuator:  CFTypeRef?
+
+    /// Custom actuations available — waveform patterns play for real, not their pulse fallback.
+    var waveformsAvailable: Bool {
+        !forcePulseFallback && actuator != nil && fnWaveFromDict != nil && fnWaveActuate != nil
+    }
+
+    /// Test hook: play every pattern as its synchronous pulse fallback, so click
+    /// dedup/hold suites count one pulse per play instead of async segments.
+    var forcePulseFallback = false
+
+    /// Waveform actuate calls block 4–10 ms each, so they never run on main or the MT thread.
+    private let waveQueue = DispatchQueue(label: "glide.haptic.waveform", qos: .userInteractive)
+    /// Bumped by every play/cancel; a running waveform stops when it no longer matches.
+    private let generationLock = NSLock()
+    private var generation = 0
+
+    private func bumpGeneration() -> Int {
+        generationLock.lock(); defer { generationLock.unlock() }
+        generation += 1
+        return generation
+    }
+
+    private func isCurrent(_ g: Int) -> Bool {
+        generationLock.lock(); defer { generationLock.unlock() }
+        return generation == g
+    }
 
     private init() {
         let path = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
@@ -191,6 +423,8 @@ final class HapticEngine {
         fnCreate  = sym("MTActuatorCreateFromDeviceID")
         fnOpen    = sym("MTActuatorOpen")
         fnActuate = sym("MTActuatorActuate")
+        fnWaveFromDict = sym("MTActuationCreateFromDictionary")
+        fnWaveActuate  = sym("MTActuationActuate")
         openActuator()
     }
 
@@ -223,6 +457,7 @@ final class HapticEngine {
     private var scheduledWorkItems: [DispatchWorkItem] = []
 
     func cancelPending() {
+        _ = bumpGeneration()   // stops any waveform in flight
         if Thread.isMainThread {
             scheduledWorkItems.forEach { $0.cancel() }
             scheduledWorkItems.removeAll()
@@ -244,6 +479,15 @@ final class HapticEngine {
             return
         }
         cancelPending()
+        if let segments = pattern.segments, waveformsAvailable {
+            let g = bumpGeneration()
+            // Strength slider 1×…8×, times click firmness (0…1 → 1×…2×, like actuationScale).
+            let strengthGain: Double = 1 + 7 * Settings.shared.hapticStrength
+            let firmnessGain: Double = 1 + min(max(intensity, 0), 1)
+            let gain = strengthGain * firmnessGain
+            waveQueue.async { [weak self] in self?.playSegments(segments, gain: gain, generation: g) }
+            return
+        }
         for step in pattern.steps {
             if step.ms == 0 {
                 pulse(step.strength, intensity: intensity)
@@ -254,6 +498,23 @@ final class HapticEngine {
                 scheduledWorkItems.append(item)
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step.ms), execute: item)
             }
+        }
+    }
+
+    /// Runs on `waveQueue`. Each segment is created and fired in turn; the
+    /// blocking actuate call paces the chain, `gapAfterMS` adds silence.
+    // ponytail: rebuilds each CFDictionary per play; cache per (pattern, gain) if it ever shows in a profile.
+    private func playSegments(_ segments: [WaveSegment], gain: Double, generation g: Int) {
+        guard let actuator, let fromDict = fnWaveFromDict, let actuate = fnWaveActuate else { return }
+        for seg in segments {
+            guard isCurrent(g) else { return }
+            guard let wave = fromDict(seg.dictionary(gain: gain), nil)?.takeRetainedValue() else { continue }
+            // Held across the blocking call: an MT-thread surface pulse may wait up to ~10 ms.
+            pulseLock.lock()
+            pulseCount += 1
+            _ = actuate(wave, actuator, 0, 1, 1)
+            pulseLock.unlock()
+            if seg.gapAfterMS > 0 { usleep(useconds_t(seg.gapAfterMS * 1000)) }
         }
     }
 

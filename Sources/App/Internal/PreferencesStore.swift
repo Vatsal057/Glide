@@ -36,6 +36,7 @@ final class PreferencesStore: ObservableObject {
     @Published private(set) var windowTargetingMode: WindowTargetingMode = .focusedThenCursor
     @Published private(set) var hapticFeedbackEnabled = true
     @Published private(set) var hapticAssignments: [HapticEvent: HapticPattern] = HapticEvent.defaultAssignments
+    @Published private(set) var hapticStrength: Double = 0.5
     @Published private(set) var debugLoggingEnabled = false
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var accessibilityGranted = false
@@ -60,6 +61,7 @@ final class PreferencesStore: ObservableObject {
         windowTargetingMode = s.windowTargetingMode
         hapticFeedbackEnabled = s.hapticFeedbackEnabled
         hapticAssignments = s.hapticAssignments
+        hapticStrength = s.hapticStrength
         debugLoggingEnabled = s.debugLoggingEnabled
         // The login item can be toggled behind our back in System Settings —
         // SMAppService is the source of truth, the YAML value just mirrors it.
@@ -173,6 +175,11 @@ final class PreferencesStore: ObservableObject {
         hapticAssignments[event] = pattern
         Settings.shared.hapticAssignments = hapticAssignments
         HapticEngine.shared.play(pattern)   // let the user feel the choice immediately
+    }
+
+    func updateHapticStrength(_ v: Double) {
+        hapticStrength = v
+        Settings.shared.hapticStrength = v
     }
 
     func resetHapticAssignments() {

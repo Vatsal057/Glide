@@ -4,6 +4,9 @@
 
 ### Haptics
 
+- Upgraded classic haptic patterns (Soft Tick, Tap, Knock, Heavy Impact, Double Tap,
+  Triple Buzz, Rising, Falling, and Heartbeat) to custom synthesized waveforms on supported
+  Force Touch trackpads, while preserving pulse steps as fallback on older pads.
 - Added a **Deep Thunk** haptic pattern: a strong tap followed by a softer
   medium tap 50 ms later, a single damped thud distinct from the rising/falling
   arcs and the heartbeat.
