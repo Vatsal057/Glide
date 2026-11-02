@@ -46,6 +46,24 @@ extension HapticStrength: Comparable {
         case .strong:  return 3
         }
     }
+
+    /// MTActuatorActuate's first float scales the waveform's drive gain; the
+    /// framework clamps the scale to 2.0 and the gain to 70. Base gains (read back
+    /// from MTActuationCalculateWaveform): release/weak 20, medium 35, strong 50.
+    // ponytail: gains measured on one trackpad; re-measure if a model feels capped early.
+    private var maxActuationScale: Float {
+        switch self {
+        case .release, .weak, .medium: return 2.0
+        case .strong:                  return 1.4   // 50 × 1.4 = 70, the ceiling
+        }
+    }
+
+    /// Actuator scale for `intensity` 0…1: 0 keeps the stock pulse (scale 0 =
+    /// framework default), 1 drives this strength to its maximum gain.
+    func actuationScale(intensity: Double) -> Float {
+        let t = Float(min(max(intensity, 0), 1))
+        return t > 0 ? 1 + t * (maxActuationScale - 1) : 0
+    }
 }
 
 /// A named, composable haptic: a sequence of pulses with millisecond offsets.
@@ -108,6 +126,7 @@ enum HapticEvent: String, CaseIterable {
     case switcherStep      = "switcher_step"
     case switcherCommit    = "switcher_commit"
     case reciprocal        = "reciprocal"
+    case windowSnap        = "window_snap"          // magnetic snap to a screen edge
 
     var displayName: String {
         switch self {
@@ -119,11 +138,12 @@ enum HapticEvent: String, CaseIterable {
         case .switcherStep:      return "App Switcher Step"
         case .switcherCommit:    return "App Switcher Commit"
         case .reciprocal:        return "Reciprocal Gesture"
+        case .windowSnap:        return "Window Snap"
         }
     }
 
     /// Natural-feel defaults: finality falls, engagement rises,
-    /// browsing ticks softly, confirmation double-taps.
+    /// browsing ticks softly, confirmation double-taps, snaps knock.
     var defaultPattern: HapticPattern {
         switch self {
         case .destructiveAction: return .falling
@@ -134,6 +154,7 @@ enum HapticEvent: String, CaseIterable {
         case .switcherStep:      return .softTick
         case .switcherCommit:    return .doubleTap
         case .reciprocal:        return .doubleTap
+        case .windowSnap:        return .knock
         }
     }
 
@@ -214,19 +235,21 @@ final class HapticEngine {
         play(Settings.shared.hapticPattern(for: event))
     }
 
-    func play(_ pattern: HapticPattern) {
+    /// `intensity` 0…1 drives every pulse of the pattern harder (see
+    /// `HapticStrength.actuationScale`); 0 plays it stock.
+    func play(_ pattern: HapticPattern, intensity: Double = 0) {
         guard Settings.shared.hapticFeedbackEnabled, pattern != .none else { return }
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { self.play(pattern) }
+            DispatchQueue.main.async { self.play(pattern, intensity: intensity) }
             return
         }
         cancelPending()
         for step in pattern.steps {
             if step.ms == 0 {
-                pulse(step.strength)
+                pulse(step.strength, intensity: intensity)
             } else {
                 let item = DispatchWorkItem { [weak self] in
-                    self?.pulse(step.strength)
+                    self?.pulse(step.strength, intensity: intensity)
                 }
                 scheduledWorkItems.append(item)
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step.ms), execute: item)
@@ -252,12 +275,13 @@ final class HapticEngine {
     ///
     /// Callers gate on the master haptic toggle themselves — see
     /// SurfaceFeelEngine, which snapshots it for the MT thread.
-    func pulse(_ strength: HapticStrength) {
+    func pulse(_ strength: HapticStrength, intensity: Double = 0) {
         pulseLock.lock()
         pulseCount += 1
         let ok: Bool
         if let actuator, let actuate = fnActuate {
-            ok = actuate(actuator, strength.actuationID, 0, 0, 0) == KERN_SUCCESS
+            ok = actuate(actuator, strength.actuationID, 0,
+                         strength.actuationScale(intensity: intensity), 0) == KERN_SUCCESS
         } else {
             ok = false
         }

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Haptics
+
+- Added a **Deep Thunk** haptic pattern: a strong tap followed by a softer
+  medium tap 50 ms later, a single damped thud distinct from the rising/falling
+  arcs and the heartbeat.
+- Added four new surface textures: **Brushed Metal** (fine cold detents),
+  **Cogwheel** (stepped dial), **Corduroy** (ribbed paired ticks), and
+  **Coarse Grit** (abrasive drag). These use the continuous mm→pulse texture
+  layer, so they feel genuinely different from the discrete presets.
+- Added a **Window Snap** haptic event. Magnetic snaps now get their own
+  signature category (default: knock) instead of sharing the generic window
+  action feel.
+- Click and Force Click haptics now dynamically scale intensity with the
+  configured pressure threshold in Tuning (Click firmness: the click's own haptic is driven
+  linearly harder, up to the Taptic Engine's maximum gain, as firmness rises;
+  Force depth: Tap → Knock → Heavy Impact), with live tactile preview when
+  scrubbed in Preferences.
+
 ## 2.4.0
 
 ### Gestures

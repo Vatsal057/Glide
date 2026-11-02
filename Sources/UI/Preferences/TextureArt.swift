@@ -47,6 +47,10 @@ enum TextureArt {
         case "finegrit": return "dense fine grains"
         case "softgrid": return "cushioned square ridges"
         case "linegrid": return "crisp graph-paper lines"
+        case "brushedMetal": return "fine cold metal detents"
+        case "cogwheel":     return "stepped mechanical dial"
+        case "corduroy":     return "ribbed, paired ticks"
+        case "coarseGrit":   return "coarse abrasive drag"
         default:         return "tactile surface relief"
         }
     }
@@ -71,6 +75,10 @@ enum TextureArt {
         case "pebbled":  (base, lit) = ((0.20, 0.13, 0.10), (0.66, 0.47, 0.33))
         case "finegrit": (base, lit) = ((0.14, 0.14, 0.16), (0.66, 0.63, 0.57))
         case "softgrid": (base, lit) = ((0.10, 0.13, 0.20), (0.38, 0.48, 0.74))
+        case "brushedMetal": (base, lit) = ((0.13, 0.14, 0.15), (0.72, 0.74, 0.78))
+        case "cogwheel":     (base, lit) = ((0.18, 0.12, 0.08), (0.90, 0.62, 0.30))
+        case "corduroy":     (base, lit) = ((0.11, 0.14, 0.10), (0.55, 0.72, 0.42))
+        case "coarseGrit":   (base, lit) = ((0.16, 0.10, 0.09), (0.80, 0.50, 0.36))
         default:         (base, lit) = ((0.07, 0.12, 0.12), (0.32, 0.68, 0.62))
         }
         let n = 64

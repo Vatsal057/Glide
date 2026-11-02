@@ -288,8 +288,16 @@ struct TuningTab: View {
         return Binding<Double>(
             get: { Double(store.tuning.clickThreshold(fingers: fingers)) },
             set: { v in
+                // Preview every tenth of the slider, not every drag tick.
+                let oldStep = Int(Haptic.clickIntensity(fingers: fingers) * 10)
                 store.updateTuning { t in
                     t.clickPressure[i] = Float(v)
+                }
+                let newIntensity = Haptic.clickIntensity(fingers: fingers)
+                if Int(newIntensity * 10) != oldStep {
+                    // Preview with the haptic this finger count's click actually plays.
+                    let rule = store.rules.last { $0.fingers == fingers && $0.direction == .click }
+                    HapticEngine.shared.play(rule.map(Haptic.patternForRule) ?? .knock, intensity: newIntensity)
                 }
             }
         )
@@ -304,10 +312,15 @@ struct TuningTab: View {
                 return Double((raw - ClickPressure.forceRange.lowerBound) / span)
             },
             set: { v in
+                let oldPattern = Haptic.patternForPressure(direction: .forceClick, fingers: fingers)
                 let span = ClickPressure.forceRange.upperBound - ClickPressure.forceRange.lowerBound
                 let raw = Float(ClickPressure.forceRange.lowerBound + Float(v) * span)
                 store.updateTuning { t in
                     t.forcePressure[i] = raw
+                }
+                let newPattern = Haptic.patternForPressure(direction: .forceClick, fingers: fingers)
+                if newPattern != oldPattern {
+                    HapticEngine.shared.play(newPattern)
                 }
             }
         )

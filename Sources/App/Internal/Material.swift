@@ -78,15 +78,34 @@ extension Material {
     /// Crisp graph-paper lines, one tick per line crossed.
     static let linegrid = Material(toothMM: 1.0, strengths: [.medium],
                                    maxTickRate: 120)
+    /// Ultra-fine, cold, rigid detents — a light metallic tooth every 0.8 mm.
+    /// Reads as brushed aluminium, not a cushion; for precision scrubbers.
+    static let brushedMetal = Material(toothMM: 0.8, strengths: [.weak, .release],
+                                       maxTickRate: 90, jitter: 0.02)
+    /// Stepped mechanical dial — one firm tooth every 5 mm, no irregularity.
+    /// Volume/brightness incrementing; the spacing is the whole point.
+    static let cogwheel = Material(toothMM: 5.0, strengths: [.strong],
+                                   maxTickRate: 30, jitter: 0.0)
+    /// Corduroy ribbing: paired ticks, then a dead band before the next pair.
+    static let corduroy = Material(toothMM: 1.6, strengths: [.medium, .weak],
+                                   maxTickRate: 60, burst: 2, burstGapTeeth: 2)
+    /// High-roughness abrasive drag — coarse, irregular, emphatic.
+    /// Boundary warnings and destructive edge zones.
+    static let coarseGrit = Material(toothMM: 2.8, strengths: [.medium, .weak, .strong],
+                                     maxTickRate: 50, jitter: 0.65)
 
     /// (config key, material), in UI order — Feel My Mac's surface list.
     static let presets: [(name: String, material: Material)] = [
-        ("felt",     .felt),
-        ("boucle",   .boucle),
-        ("pebbled",  .pebbled),
-        ("finegrit", .finegrit),
-        ("softgrid", .softgrid),
-        ("linegrid", .linegrid),
+        ("felt",        .felt),
+        ("boucle",      .boucle),
+        ("pebbled",     .pebbled),
+        ("finegrit",    .finegrit),
+        ("softgrid",    .softgrid),
+        ("linegrid",    .linegrid),
+        ("brushedMetal", .brushedMetal),
+        ("cogwheel",    .cogwheel),
+        ("corduroy",    .corduroy),
+        ("coarseGrit",  .coarseGrit),
     ]
 
     /// UI name for a preset key ("finegrit" → "Fine grit").
@@ -96,6 +115,10 @@ extension Material {
         case "finegrit": return "Fine grit"
         case "softgrid": return "Soft grid"
         case "linegrid": return "Line grid"
+        case "brushedMetal": return "Brushed Metal"
+        case "cogwheel":     return "Cogwheel"
+        case "corduroy":     return "Corduroy"
+        case "coarseGrit":   return "Coarse Grit"
         default:         return key.capitalized
         }
     }

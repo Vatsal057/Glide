@@ -859,9 +859,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 2. Click deduplication across MTButtonStateCallback + suppressionTap + clickObservationTap
         let savedRules = Settings.shared.rules
         let savedHaptics = Settings.shared.hapticFeedbackEnabled
+        let savedTuning = Settings.shared.tuning
         defer {
             Settings.shared.rules = savedRules
             Settings.shared.hapticFeedbackEnabled = savedHaptics
+            Settings.shared.tuning = savedTuning
         }
         Settings.shared.hapticFeedbackEnabled = true
         var testRule = GestureRule(name: "Test 3-Finger Click Knock", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
@@ -980,11 +982,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
-        let forceClickRule = GestureRule(name: "Test Force Rule", fingers: 3, direction: .forceClick, action: .runShellCommand, script: "true")
-        let resolvedForcePattern = forceFailure ? HapticPattern.softTick : Haptic.patternForRule(forceClickRule)
-        print("[TEST-CLICK] Force click default pattern resolution: \(resolvedForcePattern.rawValue) (expected \(HapticPattern.heavyImpact.rawValue))")
-        if resolvedForcePattern != .heavyImpact {
-            print("[TEST-CLICK] ❌ FAILED: Force click rule did not resolve to heavy_impact")
+        // Configure distinct pressure tiers across 3, 4, and 5 fingers
+        var testTuning = Settings.shared.tuning
+        testTuning.clickPressure = [0.0, 0.5, 1.0] // intensity 0, 0.5, 1 (linear)
+        testTuning.forcePressure = [0.6, 1.0, 1.7] // 3-finger: tap (norm 0.13), 4-finger: knock (norm 0.40), 5-finger: heavyImpact (norm 0.87)
+        Settings.shared.tuning = testTuning
+
+        var click3 = GestureRule(name: "Click 3", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
+        var click4 = GestureRule(name: "Click 4", fingers: 4, direction: .click, action: .runShellCommand, script: "true")
+        var click5 = GestureRule(name: "Click 5", fingers: 5, direction: .click, action: .runShellCommand, script: "true")
+        click3.hapticPattern = .knock
+        click4.hapticPattern = .knock
+        click5.hapticPattern = .softTick   // any pattern scales, not just knock
+
+        let force3 = GestureRule(name: "Force 3", fingers: 3, direction: .forceClick, action: .runShellCommand, script: "true")
+        let force4 = GestureRule(name: "Force 4", fingers: 4, direction: .forceClick, action: .runShellCommand, script: "true")
+        let force5 = GestureRule(name: "Force 5", fingers: 5, direction: .forceClick, action: .runShellCommand, script: "true")
+
+        let pClick3 = forceFailure ? .none : Haptic.patternForRule(click3)
+        let pClick4 = forceFailure ? .none : Haptic.patternForRule(click4)
+        let pClick5 = forceFailure ? .none : Haptic.patternForRule(click5)
+
+        let pForce3 = forceFailure ? .none : Haptic.patternForRule(force3)
+        let pForce4 = forceFailure ? .none : Haptic.patternForRule(force4)
+        let pForce5 = forceFailure ? .none : Haptic.patternForRule(force5)
+
+        // Firmness drives amplitude, not pulse count: same pulses, larger actuator scale.
+        let intensities = forceFailure ? [] : [3, 4, 5].map(Haptic.clickIntensity)
+        let strongScales = [0, 0.5, 1].map { HapticStrength.strong.actuationScale(intensity: $0) }
+        let weakTop = HapticStrength.weak.actuationScale(intensity: 1)
+        print("[TEST-CLICK] Click firmness scaling: patterns=\(pClick3.rawValue),\(pClick4.rawValue),\(pClick5.rawValue) (exp knock,knock,soft_tick) intensity=\(intensities) (exp [0, 0.5, 1]) strongScale=\(strongScales) (exp [0, 1.2, 1.4]) weakTop=\(weakTop) (exp 2)")
+        if pClick3 != .knock || pClick4 != .knock || pClick5 != .softTick || intensities != [0, 0.5, 1]
+            || zip(strongScales, [0, 1.2, 1.4] as [Float]).contains(where: { abs($0 - $1) > 0.001 }) || weakTop != 2 {
+            print("[TEST-CLICK] ❌ FAILED: Click firmness did not scale haptic intensity correctly")
+            exit(1)
+        }
+
+        print("[TEST-CLICK] Force depth scaling: 3=\(pForce3.rawValue) (exp tap), 4=\(pForce4.rawValue) (exp knock), 5=\(pForce5.rawValue) (exp heavy_impact)")
+        if pForce3 != .tap || pForce4 != .knock || pForce5 != .heavyImpact {
+            print("[TEST-CLICK] ❌ FAILED: Force depth did not scale haptic intensity correctly")
             exit(1)
         }
 
