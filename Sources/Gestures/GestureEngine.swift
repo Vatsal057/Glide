@@ -338,7 +338,7 @@ final class GestureEngine {
         let modifiers = captureModifiers()
         if inputManager.isPressureClickPending, clickT > 0,
            let rule = GestureRuleResolver.bestRule(fingers: n, direction: .click, modifiers: modifiers) {
-            HapticEngine.shared.pressureScrub(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
+            HapticEngine.shared.scrubBuildUp(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
                                               fraction: Double(level / clickT))
             return
         }
@@ -347,14 +347,42 @@ final class GestureEngine {
               let rule = GestureRuleResolver.forceClickRule(
                 fingers: n, cx: currentCentroidX, cy: currentCentroidY,
                 margin: tuning.forceClickMargin, modifiers: modifiers) else { return }
-        HapticEngine.shared.pressureScrub(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
+        HapticEngine.shared.scrubBuildUp(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
                                           fraction: Double((level - start) / (forceT - start)))
     }
+
+    /// Swipe travel → the build-up of the haptic the swipe is heading for; the hit plays
+    /// when the swipe fires (`Haptic.forRule`). Called per frame on the multitouch thread
+    /// while the swipe is short of its trigger distance.
+    func updateSwipeBuildUp(fingers: Int, dx: Float, dy: Float, tuning: GestureTuning,
+                            modifiers: CapturedModifiers) {
+        guard Settings.shared.hapticFeedbackEnabled else { return }
+        let degrees = atan2(dy, dx) * (180 / .pi)
+        guard let direction = GestureDirection.fromAngle(degrees < 0 ? degrees + 360 : degrees,
+                                                         tolerance: tuning.swipeAngleTolerance) else { return }
+        // Rule matching queries window state over Accessibility — too slow per frame, so
+        // resolve once per direction and reuse it while the swipe keeps heading that way.
+        let now = ProcessInfo.processInfo.systemUptime
+        if swipeBuildUpRule == nil || swipeBuildUpRule!.fingers != fingers
+            || swipeBuildUpRule!.direction != direction || now - swipeBuildUpRule!.at > 0.3 {
+            // ponytail: speed isn't known yet, so the last matching rule stands in for bestRule.
+            let rule = GestureRuleResolver.matchingRules(fingers: fingers, direction: direction, modifiers: modifiers)
+                .last { !$0.continuous }
+            swipeBuildUpRule = (fingers, direction, rule, now)
+        }
+        swipeBuildUpRule!.at = now
+        guard let rule = swipeBuildUpRule!.rule, tuning.initialThreshold > 0 else { return }
+        HapticEngine.shared.scrubBuildUp(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
+                                         fraction: Double((dx * dx + dy * dy).squareRoot() / tuning.initialThreshold))
+    }
+
+    /// Multitouch thread only (see updateSwipeBuildUp).
+    private var swipeBuildUpRule: (fingers: Int, direction: GestureDirection, rule: GestureRule?, at: TimeInterval)?
 
     /// Called when the physical click is released (buttonState == 0 or leftMouseUp).
     /// Fires any pending click and plays the mechanical release haptic.
     func processClickRelease() {
-        HapticEngine.shared.endPressureScrub()
+        HapticEngine.shared.endBuildUpScrub()
         inputManager.cancelPendingPressureClick()
         flushPendingClick()
         if isClickDepressed {

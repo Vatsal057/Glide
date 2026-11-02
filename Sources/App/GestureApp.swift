@@ -1045,11 +1045,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 && knock.hit.count == 2 && rising.buildUp.count == 24 && rising.hit.count == 1
 
             HapticEngine.shared.resetPulseCount()
-            HapticEngine.shared.pressureScrub(.fireworks, level: HapticLevel.default, fraction: 0.5)
+            HapticEngine.shared.scrubBuildUp(.fireworks, level: HapticLevel.default, fraction: 0.5)
             let upIndex = HapticEngine.shared.scrubIndex
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
             let upPulses = HapticEngine.shared.pulseCount
-            HapticEngine.shared.pressureScrub(.fireworks, level: HapticLevel.default, fraction: 0.25)
+            HapticEngine.shared.scrubBuildUp(.fireworks, level: HapticLevel.default, fraction: 0.25)
             let downIndex = HapticEngine.shared.scrubIndex
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
             let downPulses = HapticEngine.shared.pulseCount - upPulses
@@ -1067,7 +1067,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.0))
             let clickPulses = HapticEngine.shared.pulseCount
             print("[TEST-CLICK] Click plays hit only: \(clickPulses) (exp 17, not the full 45)")
-            if !splitOK || !scrubOK || clickPulses != 17 {
+
+            // Swipes: hit only at the trigger; holds play whole; travel drives the build-up.
+            func pulses(for rule: GestureRule) -> Int {
+                HapticEngine.shared.resetPulseCount()
+                Haptic.forRule(rule)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.0))
+                return HapticEngine.shared.pulseCount
+            }
+            var fwSwipe = GestureRule(name: "FW swipe", fingers: 3, direction: .swipeUp, action: .runShellCommand, script: "true")
+            fwSwipe.hapticPattern = .fireworks
+            var fwHold = GestureRule(name: "FW hold", fingers: 3, direction: .tapHold, action: .runShellCommand, script: "true")
+            fwHold.hapticPattern = .fireworks
+            let swipePulses = pulses(for: fwSwipe), holdPulses = pulses(for: fwHold)
+
+            let savedRulesForSwipe = Settings.shared.rules
+            Settings.shared.rules = [fwSwipe]
+            let t = Settings.shared.tuning
+            let mods = CapturedModifiers([])
+            HapticEngine.shared.endBuildUpScrub()
+            engine.updateSwipeBuildUp(fingers: 3, dx: 0, dy: t.initialThreshold * 0.5, tuning: t, modifiers: mods)
+            let swipeHalf = HapticEngine.shared.scrubIndex
+            engine.updateSwipeBuildUp(fingers: 3, dx: 0, dy: -t.initialThreshold * 0.5, tuning: t, modifiers: mods)
+            let swipeWrongWay = HapticEngine.shared.scrubIndex   // swipe down: no rule → untouched
+            Settings.shared.rules = savedRulesForSwipe
+            HapticEngine.shared.endBuildUpScrub()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            print("[TEST-CLICK] Swipe: hit only \(swipePulses) (exp 17), hold whole \(holdPulses) (exp 45), travel 50% → build-up \(String(describing: swipeHalf)) (exp 14), other direction \(String(describing: swipeWrongWay)) (exp 14, no rule)")
+            let swipeOK = swipePulses == 17 && holdPulses == 45 && swipeHalf == 14 && swipeWrongWay == 14
+
+            if !splitOK || !scrubOK || clickPulses != 17 || !swipeOK {
                 print("[TEST-CLICK] ❌ FAILED: pressure-driven haptic playback")
                 exit(1)
             }

@@ -512,23 +512,27 @@ final class HapticEngine {
         }
     }
 
-    // MARK: Pressure-driven playback (click / force-click gestures)
+    // MARK: Build-up playback (pressure for clicks / force clicks, travel for swipes)
 
-    /// Live build-up being scrubbed by pressure. Main thread only.
-    private var scrub: (pattern: HapticPattern, index: Int)?
+    /// Live build-up being scrubbed. Main thread only.
+    private var scrub: (pattern: HapticPattern, index: Int, at: TimeInterval)?
+    /// A build-up idle this long belongs to an abandoned gesture; the next one starts from 0.
+    private static let scrubStale: TimeInterval = 0.3
     /// Build-up position of the live scrub, for the self-test.
     var scrubIndex: Int? { scrub?.index }
 
     /// Moves the build-up of `pattern` to `fraction` (0…1) of the way to its threshold,
-    /// playing the segments crossed — forward when pressing harder, backward when easing off.
-    func pressureScrub(_ pattern: HapticPattern, level: Double, fraction: Double) {
+    /// playing the segments crossed — forward toward the threshold, backward when backing off.
+    func scrubBuildUp(_ pattern: HapticPattern, level: Double, fraction: Double) {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { self.pressureScrub(pattern, level: level, fraction: fraction) }
+            DispatchQueue.main.async { self.scrubBuildUp(pattern, level: level, fraction: fraction) }
             return
         }
         guard Settings.shared.hapticFeedbackEnabled, waveformsAvailable,
               let buildUp = pattern.pressureParts?.buildUp else { return }
-        if scrub?.pattern != pattern { scrub = (pattern, 0) }
+        let now = ProcessInfo.processInfo.systemUptime
+        if scrub?.pattern != pattern || now - (scrub?.at ?? 0) > Self.scrubStale { scrub = (pattern, 0, now) }
+        scrub!.at = now
         let from = scrub!.index
         let to = Int((min(max(fraction, 0), 1) * Double(buildUp.count)).rounded(.down))
         guard to != from else { return }
@@ -541,8 +545,8 @@ final class HapticEngine {
         waveQueue.async { [weak self] in self?.playSegments(Array(burst), gain: gain, generation: g) }
     }
 
-    func endPressureScrub() {
-        guard Thread.isMainThread else { DispatchQueue.main.async { self.endPressureScrub() }; return }
+    func endBuildUpScrub() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.endBuildUpScrub() }; return }
         scrub = nil
     }
 

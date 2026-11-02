@@ -84,12 +84,13 @@ enum Haptic {
         }
     }
 
-    /// Rule-aware entry point (see `patternForRule` / `levelForRule`). Clicks and force
-    /// clicks fire at their pressure threshold, so they play only the pattern's hit —
-    /// its build-up belongs to the press (`GestureEngine.updatePressureHaptic`).
+    /// Rule-aware entry point (see `patternForRule` / `levelForRule`). Clicks, force
+    /// clicks and swipes fire at a threshold (pressure / travel), so they play only the
+    /// pattern's hit — the build-up belongs to the approach (`GestureEngine.updatePressureHaptic`,
+    /// `updateSwipeBuildUp`). Holds and continuous swipes play whole.
     static func forRule(_ rule: GestureRule) {
         let pattern = patternForRule(rule), level = levelForRule(rule)
-        if rule.direction == .click || rule.direction == .forceClick {
+        if rule.direction != .tapHold && !rule.continuous {
             HapticEngine.shared.playHit(pattern, level: level)
         } else {
             HapticEngine.shared.play(pattern, level: level)

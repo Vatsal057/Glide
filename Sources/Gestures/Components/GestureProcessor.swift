@@ -207,7 +207,12 @@ final class GestureProcessor {
                 thresholdIndex = i; break
             }
         }
-        guard let cutoff = thresholdIndex else { return .lockedSwipe(updated) }
+        guard let cutoff = thresholdIndex else {
+            // Not there yet: travel so far drives the haptic build-up.
+            engine?.updateSwipeBuildUp(fingers: data.fingers, dx: totalDx, dy: totalDy,
+                                       tuning: tuning, modifiers: updated.modifiersAtStart)
+            return .lockedSwipe(updated)
+        }
         if cutoff + 1 < updated.recentDeltas.count { updated.recentDeltas.removeSubrange((cutoff + 1)...) }
 
         let angleDeg = atan2(totalDy, totalDx) * (180.0 / .pi)
