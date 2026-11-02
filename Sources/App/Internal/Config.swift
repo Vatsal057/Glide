@@ -26,7 +26,6 @@ struct GlideConfig {
     struct Preferences {
         var windowTargeting: String = "Focused Window First"
         var hapticFeedback: Bool = true
-        var hapticStrength: Double = 0.5
         var debugLogging: Bool = false
         var launchAtLogin: Bool = false
         var autoDisableNativeGestures: Bool = false
@@ -124,6 +123,7 @@ struct GlideConfig {
         var shortcutName: String? = nil
         var script: String? = nil
         var haptic: String? = nil   // per-gesture HapticPattern rawValue; nil = automatic
+        var hapticIntensity: Double? = nil   // per-gesture 0…1; nil = Tuning cell's level
         var advancedKeyboard: [String]?
         var reciprocal: Bool
         /// Custom inverse action for the reciprocal swipe; nil = automatic inverse.
@@ -180,6 +180,10 @@ struct GlideConfig {
     var tuning: Tuning = Tuning()
     /// haptic event rawValue → pattern rawValue (see HapticEvent / HapticPattern)
     var haptics: [String: String] = [:]
+    /// Haptic intensity 0…1, keyed by HapticEvent rawValue or `Haptic.cellKey` ("swipe_up_3").
+    var hapticLevels: [String: Double] = [:]
+    /// Tuning-cell pattern rawValue keyed by `Haptic.cellKey`; missing = Automatic.
+    var gestureHaptics: [String: String] = [:]
     var surfaceFeel: SurfaceFeel = SurfaceFeel()
     var gestures: [Gesture] = []
 }
@@ -204,7 +208,8 @@ extension GlideConfig {
 
         cfg.preferences.windowTargeting  = s.windowTargetingMode.rawValue
         cfg.preferences.hapticFeedback   = s.hapticFeedbackEnabled
-        cfg.preferences.hapticStrength   = s.hapticStrength
+        cfg.hapticLevels   = s.hapticLevels
+        cfg.gestureHaptics = s.gestureHaptics.mapValues(\.rawValue)
         cfg.haptics = Dictionary(uniqueKeysWithValues: s.hapticAssignments.map { ($0.key.rawValue, $0.value.rawValue) })
         let sf = s.surfaceFeel
         cfg.surfaceFeel.enabled = sf.enabled
@@ -325,6 +330,7 @@ extension GlideConfig {
                 shortcutName: rule.shortcutName,
                 script:       rule.script,
                 haptic:       rule.hapticPattern?.rawValue,
+                hapticIntensity: rule.hapticIntensity,
                 advancedKeyboard: rule.advancedKeyboard.map(\.token).nilIfEmpty,
                 reciprocal:  rule.reciprocalEnabled,
                 reciprocalAction: rule.reciprocalAction?.rawValue,
@@ -544,6 +550,7 @@ extension GlideConfig {
                                                     modifiers: g.triggerShortcutModifiers)
             )
             rule.hapticPattern = g.haptic.flatMap(HapticPattern.init(rawValue:))
+            rule.hapticIntensity = g.hapticIntensity.map { min(max($0, 0), 1) }
             if direction == .forceClick { rule.zone = TrackpadZone(yamlValue: g.zone) ?? .any }
             return GestureRule.migratingLegacyAppFilter(rule)
         }
@@ -602,7 +609,6 @@ enum GlideConfigSerializer {
             "  preferences:",
             "    window_targeting: \"\(config.preferences.windowTargeting)\"",
             "    haptic_feedback: \(config.preferences.hapticFeedback ? "true" : "false")",
-            "    haptic_strength: \(String(format: "%.2f", config.preferences.hapticStrength))",
             "    debug_logging: \(config.preferences.debugLogging ? "true" : "false")",
             "    launch_at_login: \(config.preferences.launchAtLogin ? "true" : "false")",
             "    auto_disable_native_gestures: \(config.preferences.autoDisableNativeGestures ? "true" : "false")",
@@ -611,6 +617,10 @@ enum GlideConfigSerializer {
             "  haptics:",
         ]
         lines += config.haptics.sorted { $0.key < $1.key }.map { "    \($0.key): \"\($0.value)\"" }
+        lines += ["", "  # ── Gesture haptics (kind_fingers → pattern; missing = automatic) ──", "  gesture_haptics:"]
+        lines += config.gestureHaptics.sorted { $0.key < $1.key }.map { "    \($0.key): \"\($0.value)\"" }
+        lines += ["", "  # ── Haptic intensity 0…1 (events and gesture cells; missing = 0.40) ──", "  haptic_levels:"]
+        lines += config.hapticLevels.sorted { $0.key < $1.key }.map { "    \($0.key): \(String(format: "%.2f", $0.value))" }
         lines += [
             "",
             "  # ── Surface feel (FeelMyMac-style trackpad textures) ──",
@@ -777,6 +787,7 @@ enum GlideConfigSerializer {
         }
         lines.append("      action: \"\(escape(g.action))\"")
         if let h = g.haptic { lines.append("      haptic: \"\(h)\"") }
+        if let hi = g.hapticIntensity { lines.append("      haptic_intensity: \(String(format: "%.2f", hi))") }
         if let ws = g.windowState { lines.append("      window_state: \(ws)") }
         if let mf = g.modifierFilter { lines.append("      modifier_filter: \(mf)") }
         if let z = g.zone { lines.append("      zone: \(z)") }
@@ -901,6 +912,12 @@ enum GlideConfigParser {
             case "speed":       i += 1; parseSpeed(lines, from: &i, parentIndent: indent, into: &cfg.speed)
             case "preferences":  i += 1; parsePreferences(lines, from: &i, parentIndent: indent, into: &cfg.preferences)
             case "haptics":     i += 1; parseHaptics(lines, from: &i, parentIndent: indent, into: &cfg.haptics)
+            case "gesture_haptics": i += 1; parseHaptics(lines, from: &i, parentIndent: indent, into: &cfg.gestureHaptics)
+            case "haptic_levels":
+                i += 1
+                var raw: [String: String] = [:]
+                parseHaptics(lines, from: &i, parentIndent: indent, into: &raw)
+                cfg.hapticLevels = raw.compactMapValues(Double.init)
             case "surface_feel", "surfacefeel":
                 i += 1; parseSurfaceFeel(lines, from: &i, parentIndent: indent, into: &cfg.surfaceFeel)
             case "app_switcher": i += 1; parseAppSwitcher(lines, from: &i, parentIndent: indent, into: &cfg.appSwitcher)
@@ -942,7 +959,6 @@ enum GlideConfigParser {
             switch key {
             case "window_targeting": prefs.windowTargeting = stringVal(val) ?? prefs.windowTargeting
             case "haptic_feedback":  prefs.hapticFeedback  = boolVal(val)   ?? prefs.hapticFeedback
-            case "haptic_strength":  prefs.hapticStrength  = doubleVal(val) ?? prefs.hapticStrength
             case "debug_logging":    prefs.debugLogging    = boolVal(val)   ?? prefs.debugLogging
             case "launch_at_login":  prefs.launchAtLogin   = boolVal(val)   ?? prefs.launchAtLogin
             case "auto_disable_native_gestures": prefs.autoDisableNativeGestures = boolVal(val) ?? prefs.autoDisableNativeGestures
@@ -1323,6 +1339,7 @@ enum GlideConfigParser {
             case "shortcut_name":     g.shortcutName    = stringVal(val)
             case "script":            g.script          = stringVal(val)
             case "haptic":            g.haptic          = stringVal(val)
+            case "haptic_intensity":  g.hapticIntensity = doubleVal(val)
             case "shortcut_modifiers":
                 let modIndent = ind
                 i += 1

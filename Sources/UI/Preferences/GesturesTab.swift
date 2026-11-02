@@ -500,16 +500,19 @@ struct RuleEditor: View {
                         primaryActionRows
                     }
 
-                    Picker("Haptic", selection: Binding<HapticPattern?>(
-                        get: { rule.hapticPattern },
-                        set: { newValue in
-                            rule.hapticPattern = newValue
-                            if let p = newValue { HapticEngine.shared.play(p) }
-                        })) {
-                        Text("Automatic (by action)").tag(HapticPattern?.none)
-                        Divider()
-                        ForEach(HapticPattern.allCases, id: \.self) { pattern in
-                            Text(pattern.displayName).tag(HapticPattern?.some(pattern))
+                    HapticRow(
+                        title: "Haptic",
+                        info: "Overrides this gesture's haptic from Tuning › Haptics.",
+                        automaticLabel: "From Tuning",
+                        pattern: $rule.hapticPattern,
+                        level: Binding(get: { Haptic.levelForRule(rule) },
+                                       set: { rule.hapticIntensity = $0 }),
+                        resolved: { Haptic.patternForRule(rule) })
+                    if rule.hapticIntensity != nil {
+                        HStack {
+                            Spacer()
+                            Button("Use Tuning intensity") { rule.hapticIntensity = nil }
+                                .controlSize(.small)
                         }
                     }
 

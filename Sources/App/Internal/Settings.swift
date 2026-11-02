@@ -336,9 +336,11 @@ struct GestureRule: Codable, Identifiable, Equatable {
     var shortcutName: String?
     /// Script text for `.runShellCommand` / `.runAppleScript`.
     var script: String?
-    /// Per-gesture haptic override. nil → automatic (pattern assigned to the
-    /// action's category in Preferences › General › Haptics).
+    /// Per-gesture haptic override. nil → the Tuning cell for this gesture
+    /// kind × finger count, else automatic (see `Haptic.patternForRule`).
     var hapticPattern: HapticPattern?
+    /// Per-gesture intensity override, 0…1. nil → the Tuning cell's level.
+    var hapticIntensity: Double?
     /// Allows turning individual gestures on/off without deleting or altering them.
     var isEnabled: Bool             = true
     /// New rules start as drafts until configured in the editor.
@@ -999,7 +1001,10 @@ final class Settings {
     private var _windowTargeting: WindowTargetingMode = .focusedThenCursor
     private var _hapticFeedback:  Bool                = true
     private var _hapticAssignments: [HapticEvent: HapticPattern] = HapticEvent.defaultAssignments
-    private var _hapticStrength: Double = 0.5
+    /// Haptic intensities, 0…1, keyed by HapticEvent rawValue or `Haptic.cellKey`.
+    private var _hapticLevels: [String: Double] = [:]
+    /// Tuning-cell patterns keyed by `Haptic.cellKey`; missing = Automatic.
+    private var _gestureHaptics: [String: HapticPattern] = [:]
     /// Guards `_surfaceFeel` — the multitouch thread reads it through
     /// TouchTracker's snapshot cache (same pattern as `_tuning`).
     private let surfaceFeelLock = NSLock()
@@ -1058,12 +1063,18 @@ final class Settings {
         set { _hapticAssignments = newValue; GlideConfigStore.shared.scheduleSave() }
     }
 
-    /// 0…1 strength of the waveform patterns (Coin Drop, Rebound, Fireworks, Spring).
-    /// 1 = hardware ceiling.
-    var hapticStrength: Double {
-        get { _hapticStrength }
-        set { _hapticStrength = min(max(newValue, 0), 1); GlideConfigStore.shared.scheduleSave() }
+    var hapticLevels: [String: Double] {
+        get { _hapticLevels }
+        set { _hapticLevels = newValue.mapValues { min(max($0, 0), 1) }; GlideConfigStore.shared.scheduleSave() }
     }
+
+    var gestureHaptics: [String: HapticPattern] {
+        get { _gestureHaptics }
+        set { _gestureHaptics = newValue; GlideConfigStore.shared.scheduleSave() }
+    }
+
+    func hapticLevel(for key: String) -> Double { _hapticLevels[key] ?? HapticLevel.default }
+    func gestureHapticPattern(_ key: String) -> HapticPattern? { _gestureHaptics[key] }
 
     func hapticPattern(for event: HapticEvent) -> HapticPattern {
         _hapticAssignments[event] ?? event.defaultPattern
@@ -1143,7 +1154,8 @@ final class Settings {
         tuningLock.lock(); _tuning = normalizedTuning; tuningLock.unlock()
         _windowTargeting = WindowTargetingMode(rawValue: config.preferences.windowTargeting) ?? .focusedThenCursor
         _hapticFeedback  = config.preferences.hapticFeedback
-        _hapticStrength  = min(max(config.preferences.hapticStrength, 0), 1)
+        _hapticLevels    = config.hapticLevels.mapValues { min(max($0, 0), 1) }
+        _gestureHaptics  = config.gestureHaptics.compactMapValues(HapticPattern.init(rawValue:))
         _hapticAssignments = HapticEvent.defaultAssignments.merging(
             config.haptics.compactMap { key, value -> (HapticEvent, HapticPattern)? in
                 guard let event = HapticEvent(rawValue: key), let pattern = HapticPattern(rawValue: value) else { return nil }

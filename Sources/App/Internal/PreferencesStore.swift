@@ -36,7 +36,8 @@ final class PreferencesStore: ObservableObject {
     @Published private(set) var windowTargetingMode: WindowTargetingMode = .focusedThenCursor
     @Published private(set) var hapticFeedbackEnabled = true
     @Published private(set) var hapticAssignments: [HapticEvent: HapticPattern] = HapticEvent.defaultAssignments
-    @Published private(set) var hapticStrength: Double = 0.5
+    @Published private(set) var hapticLevels: [String: Double] = [:]
+    @Published private(set) var gestureHaptics: [String: HapticPattern] = [:]
     @Published private(set) var debugLoggingEnabled = false
     @Published private(set) var launchAtLoginEnabled = false
     @Published private(set) var accessibilityGranted = false
@@ -61,7 +62,8 @@ final class PreferencesStore: ObservableObject {
         windowTargetingMode = s.windowTargetingMode
         hapticFeedbackEnabled = s.hapticFeedbackEnabled
         hapticAssignments = s.hapticAssignments
-        hapticStrength = s.hapticStrength
+        hapticLevels = s.hapticLevels
+        gestureHaptics = s.gestureHaptics
         debugLoggingEnabled = s.debugLoggingEnabled
         // The login item can be toggled behind our back in System Settings —
         // SMAppService is the source of truth, the YAML value just mirrors it.
@@ -174,17 +176,36 @@ final class PreferencesStore: ObservableObject {
     func updateHapticPattern(_ pattern: HapticPattern, for event: HapticEvent) {
         hapticAssignments[event] = pattern
         Settings.shared.hapticAssignments = hapticAssignments
-        HapticEngine.shared.play(pattern)   // let the user feel the choice immediately
     }
 
-    func updateHapticStrength(_ v: Double) {
-        hapticStrength = v
-        Settings.shared.hapticStrength = v
+    /// Intensity 0…1 for a HapticEvent rawValue or a `Haptic.cellKey`.
+    func hapticLevel(for key: String) -> Double { hapticLevels[key] ?? HapticLevel.default }
+
+    func updateHapticLevel(_ v: Double, for key: String) {
+        hapticLevels[key] = v
+        Settings.shared.hapticLevels = hapticLevels
+    }
+
+    /// Tuning-cell pattern; nil = Automatic.
+    func updateGestureHaptic(_ pattern: HapticPattern?, for key: String) {
+        gestureHaptics[key] = pattern
+        Settings.shared.gestureHaptics = gestureHaptics
     }
 
     func resetHapticAssignments() {
         hapticAssignments = HapticEvent.defaultAssignments
         Settings.shared.hapticAssignments = hapticAssignments
+        for e in HapticEvent.allCases { hapticLevels[e.rawValue] = nil }
+        Settings.shared.hapticLevels = hapticLevels
+    }
+
+    /// Clears every gesture cell (pattern + intensity) back to Automatic / default.
+    func resetGestureHaptics() {
+        gestureHaptics = [:]
+        Settings.shared.gestureHaptics = [:]
+        let events = Set(HapticEvent.allCases.map(\.rawValue))
+        hapticLevels = hapticLevels.filter { events.contains($0.key) }
+        Settings.shared.hapticLevels = hapticLevels
     }
 
     func updateDebugLogging(_ v: Bool) {

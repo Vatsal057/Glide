@@ -14,6 +14,7 @@ struct TuningTab: View {
     @EnvironmentObject var store: PreferencesStore
     @State private var showAdvanced = false
     @State private var selectedPressureFingers: Int = 3
+    @State private var selectedHapticFingers: Int = 3
 
     var body: some View {
         PreferencesPage(symbol: "slider.horizontal.3",
@@ -64,6 +65,8 @@ struct TuningTab: View {
                     value: friendlyForcePressureBinding(fingers: selectedPressureFingers)
                 )
             }
+
+            if store.hapticFeedbackEnabled { hapticsSection }
 
             Section("Trackpad Edges") {
                 TrackpadPreview(
@@ -287,19 +290,7 @@ struct TuningTab: View {
         let i = ClickPressure.index(fingers: fingers)
         return Binding<Double>(
             get: { Double(store.tuning.clickThreshold(fingers: fingers)) },
-            set: { v in
-                // Preview every tenth of the slider, not every drag tick.
-                let oldStep = Int(Haptic.clickIntensity(fingers: fingers) * 10)
-                store.updateTuning { t in
-                    t.clickPressure[i] = Float(v)
-                }
-                let newIntensity = Haptic.clickIntensity(fingers: fingers)
-                if Int(newIntensity * 10) != oldStep {
-                    // Preview with the haptic this finger count's click actually plays.
-                    let rule = store.rules.last { $0.fingers == fingers && $0.direction == .click }
-                    HapticEngine.shared.play(rule.map(Haptic.patternForRule) ?? .knock, intensity: newIntensity)
-                }
-            }
+            set: { v in store.updateTuning { t in t.clickPressure[i] = Float(v) } }
         )
     }
 
@@ -324,6 +315,49 @@ struct TuningTab: View {
                 }
             }
         )
+    }
+
+    // MARK: - Haptics
+
+    /// Pattern + intensity per gesture kind × finger count. A gesture's own
+    /// haptic setting overrides its cell.
+    private var hapticsSection: some View {
+        Section {
+            Picker("Fingers", selection: $selectedHapticFingers) {
+                ForEach(3...5, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            ForEach(GestureDirection.allCases, id: \.self) { direction in
+                let key = Haptic.cellKey(direction, fingers: selectedHapticFingers)
+                HapticRow(
+                    title: direction.rawValue,
+                    automaticLabel: "Automatic",
+                    pattern: Binding(get: { store.gestureHaptics[key] },
+                                     set: { store.updateGestureHaptic($0, for: key) }),
+                    level: Binding(get: { store.hapticLevel(for: key) },
+                                   set: { store.updateHapticLevel($0, for: key) }),
+                    resolved: { store.gestureHaptics[key] ?? automaticPreview(direction, fingers: selectedHapticFingers) })
+            }
+
+            HStack {
+                Spacer()
+                Button("Reset Haptics") { store.resetGestureHaptics() }
+            }
+        } header: {
+            Text("Haptics")
+        } footer: {
+            Text("Automatic picks by what the gesture does: quitting falls, snapping knocks, window moves tap. A gesture's own haptic setting overrides this.")
+        }
+    }
+
+    /// What Automatic plays for this cell: the last matching gesture's automatic
+    /// pattern, else a tap (force clicks: by depth).
+    private func automaticPreview(_ direction: GestureDirection, fingers: Int) -> HapticPattern {
+        if let rule = store.rules.last(where: { $0.fingers == fingers && $0.direction == direction }) {
+            return Haptic.automaticPattern(for: rule)
+        }
+        return direction == .forceClick ? Haptic.patternForPressure(direction: .forceClick, fingers: fingers) : .tap
     }
 
     // MARK: - Advanced

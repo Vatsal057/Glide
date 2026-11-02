@@ -126,6 +126,19 @@ enum HapticPattern: String, CaseIterable, Codable {
         }
     }
 
+    /// Pressure split for click / force-click gestures: `buildUp` is scrubbed by finger
+    /// pressure on the way to the threshold, `hit` fires at the threshold. The hit is the
+    /// pattern's strongest segment onward (Fireworks' burst, Coin Drop's thunk, Rising's
+    /// peak); patterns that open with their hit (Knock, Spring…) get a generic build-up.
+    var pressureParts: (buildUp: [WaveSegment], hit: [WaveSegment])? {
+        guard let segs = segments, !segs.isEmpty else { return nil }
+        let energy = segs.map { $0.click / 255 + ($0.tones.map(\.amp).max() ?? 0) }
+        let hitIndex = energy.firstIndex(of: energy.max()!)!
+        // ponytail: < 4 segments of lead-in is too short to scrub; use the generic one.
+        let buildUp = hitIndex >= 4 ? Array(segs[..<hitIndex]) : WaveSegment.genericBuildUp
+        return (buildUp, Array(segs[hitIndex...]))
+    }
+
     /// Custom-actuation timeline, or nil for the classic pulse patterns.
     var segments: [WaveSegment]? {
         switch self {
@@ -156,7 +169,7 @@ enum HapticPattern: String, CaseIterable, Codable {
 /// Gaussian ≤ 8 ms, amplitude byte 0…255; tones ≤ 10.6 ms, 94 Hz…8 kHz,
 /// amplitude 0…1 (byte 255). Each actuate call blocks until the previous
 /// waveform finishes, so back-to-back segments chain into a continuous tone.
-/// Amplitudes here are at gain 1; the strength slider scales them up to 8×.
+/// Amplitudes here are at gain 1 (intensity 0.4); see `HapticLevel`.
 struct WaveSegment {
     struct Tone { var kHz: Double; var amp: Double }
     var click: Double = 0          // Gaussian amplitude, 0…255 at gain 1
@@ -300,6 +313,12 @@ struct WaveSegment {
         ])
     }
 
+    /// Faint rising rumble (150→230 Hz) for patterns without a lead-in of their own.
+    static let genericBuildUp: [WaveSegment] = (0..<16).map { i in
+        let t = Double(i) / 15
+        return .tone(0.15 + 0.08 * t, 0.01 + 0.05 * t)
+    }
+
     /// Firmware dictionary for this segment at `gain` (clamped to the hardware byte range).
     func dictionary(gain: Double) -> CFDictionary {
         [
@@ -317,51 +336,46 @@ struct WaveSegment {
 // MARK: - Haptic events (what happened → which pattern)
 // ─────────────────────────────────────────────
 
-/// Every distinct moment Glide gives haptic feedback. Each has a
-/// user-assignable pattern, persisted in config.yaml under `haptics:`.
+/// Feature moments with their own haptic — things that aren't a single
+/// gesture firing. Gesture haptics are set per gesture and finger count in
+/// Tuning (see `Haptic.patternForRule`). Persisted under `haptics:`.
 enum HapticEvent: String, CaseIterable {
-    case destructiveAction = "destructive_action"   // quit, force-quit, close, empty trash
-    case windowAction      = "window_action"        // snap, minimize, fullscreen, move…
-    case otherAction       = "other_action"         // shortcuts, media, apps, everything else
-    case forceClick        = "force_click"
     case switcherOpen      = "switcher_open"
     case switcherStep      = "switcher_step"
     case switcherCommit    = "switcher_commit"
     case reciprocal        = "reciprocal"
-    case windowSnap        = "window_snap"          // magnetic snap to a screen edge
 
     var displayName: String {
         switch self {
-        case .destructiveAction: return "Quit & Close Actions"
-        case .windowAction:      return "Window Actions"
-        case .otherAction:       return "Other Actions"
-        case .forceClick:        return "Force Click"
         case .switcherOpen:      return "App Switcher Open"
         case .switcherStep:      return "App Switcher Step"
         case .switcherCommit:    return "App Switcher Commit"
         case .reciprocal:        return "Reciprocal Gesture"
-        case .windowSnap:        return "Window Snap"
         }
     }
 
-    /// Natural-feel defaults: finality falls, engagement rises,
-    /// browsing ticks softly, confirmation double-taps, snaps knock.
+    /// Engagement rises, browsing ticks softly, confirmation double-taps.
     var defaultPattern: HapticPattern {
         switch self {
-        case .destructiveAction: return .falling
-        case .windowAction:      return .tap
-        case .otherAction:       return .softTick
-        case .forceClick:        return .heavyImpact
         case .switcherOpen:      return .rising
         case .switcherStep:      return .softTick
         case .switcherCommit:    return .doubleTap
         case .reciprocal:        return .doubleTap
-        case .windowSnap:        return .knock
         }
     }
 
     static var defaultAssignments: [HapticEvent: HapticPattern] {
         Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.defaultPattern) })
+    }
+}
+
+/// Per-haptic intensity, 0…1. Maps to waveform gain exponentially (felt
+/// strength is roughly logarithmic): 0 → 0.25×, 0.4 → 1× (as designed), 1 → 8×.
+enum HapticLevel {
+    static let `default` = 0.4
+
+    static func gain(_ level: Double) -> Double {
+        0.25 * pow(32, min(max(level, 0), 1))
     }
 }
 
@@ -467,37 +481,124 @@ final class HapticEngine {
     }
 
     func play(event: HapticEvent) {
-        play(Settings.shared.hapticPattern(for: event))
+        play(Settings.shared.hapticPattern(for: event), level: Settings.shared.hapticLevel(for: event.rawValue))
     }
 
-    /// `intensity` 0…1 drives every pulse of the pattern harder (see
-    /// `HapticStrength.actuationScale`); 0 plays it stock.
-    func play(_ pattern: HapticPattern, intensity: Double = 0) {
+    /// `level` 0…1 is this haptic's intensity setting (see `HapticLevel`).
+    func play(_ pattern: HapticPattern, level: Double = HapticLevel.default) {
         guard Settings.shared.hapticFeedbackEnabled, pattern != .none else { return }
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { self.play(pattern, intensity: intensity) }
+            DispatchQueue.main.async { self.play(pattern, level: level) }
             return
         }
         cancelPending()
         if let segments = pattern.segments, waveformsAvailable {
             let g = bumpGeneration()
-            // Strength slider 1×…8×, times click firmness (0…1 → 1×…2×, like actuationScale).
-            let strengthGain: Double = 1 + 7 * Settings.shared.hapticStrength
-            let firmnessGain: Double = 1 + min(max(intensity, 0), 1)
-            let gain = strengthGain * firmnessGain
+            let gain = HapticLevel.gain(level)
             waveQueue.async { [weak self] in self?.playSegments(segments, gain: gain, generation: g) }
             return
         }
+        let pulseIntensity = Self.fallbackIntensity(level)
         for step in pattern.steps {
             if step.ms == 0 {
-                pulse(step.strength, intensity: intensity)
+                pulse(step.strength, intensity: pulseIntensity)
             } else {
                 let item = DispatchWorkItem { [weak self] in
-                    self?.pulse(step.strength, intensity: intensity)
+                    self?.pulse(step.strength, intensity: pulseIntensity)
                 }
                 scheduledWorkItems.append(item)
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step.ms), execute: item)
             }
+        }
+    }
+
+    // MARK: Pressure-driven playback (click / force-click gestures)
+
+    /// Live build-up being scrubbed by pressure. Main thread only.
+    private var scrub: (pattern: HapticPattern, index: Int)?
+    /// Build-up position of the live scrub, for the self-test.
+    var scrubIndex: Int? { scrub?.index }
+
+    /// Moves the build-up of `pattern` to `fraction` (0…1) of the way to its threshold,
+    /// playing the segments crossed — forward when pressing harder, backward when easing off.
+    func pressureScrub(_ pattern: HapticPattern, level: Double, fraction: Double) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.pressureScrub(pattern, level: level, fraction: fraction) }
+            return
+        }
+        guard Settings.shared.hapticFeedbackEnabled, waveformsAvailable,
+              let buildUp = pattern.pressureParts?.buildUp else { return }
+        if scrub?.pattern != pattern { scrub = (pattern, 0) }
+        let from = scrub!.index
+        let to = Int((min(max(fraction, 0), 1) * Double(buildUp.count)).rounded(.down))
+        guard to != from else { return }
+        scrub!.index = to
+        let crossed = to > from ? Array(buildUp[from..<to]) : Array(buildUp[to..<from].reversed())
+        // ponytail: a fast press jumps many segments; only the last 4 play so the feel keeps up.
+        let burst = crossed.suffix(4).map { var s = $0; s.gapAfterMS = 0; return s }
+        let g = bumpGeneration()
+        let gain = HapticLevel.gain(level)
+        waveQueue.async { [weak self] in self?.playSegments(Array(burst), gain: gain, generation: g) }
+    }
+
+    func endPressureScrub() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.endPressureScrub() }; return }
+        scrub = nil
+    }
+
+    /// The threshold moment of a click / force click: just the hit (the pressure already
+    /// played the build-up, or there was no pressure range to play it over).
+    /// Classic pulse patterns and the pulse fallback play whole.
+    func playHit(_ pattern: HapticPattern, level: Double) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.playHit(pattern, level: level) }
+            return
+        }
+        scrub = nil
+        guard Settings.shared.hapticFeedbackEnabled, waveformsAvailable,
+              let hit = pattern.pressureParts?.hit else { return play(pattern, level: level) }
+        cancelPending()
+        let g = bumpGeneration()
+        let gain = HapticLevel.gain(level)
+        waveQueue.async { [weak self] in self?.playSegments(hit, gain: gain, generation: g) }
+    }
+
+    /// Stock pulses can't go below stock, so only levels above the default push harder.
+    // ponytail: levels under 0.4 play stock on the fallback path.
+    private static func fallbackIntensity(_ level: Double) -> Double {
+        max(0, (level - HapticLevel.default) / (1 - HapticLevel.default))
+    }
+
+    /// Release vs press click size. A real button springs back a little lighter than it went down.
+    // ponytail: one ratio for every pattern; tune by feel.
+    static let releaseRatio = 0.8
+
+    /// The "click back": a bare Gaussian sized from the press pattern's strongest click
+    /// (stock release size 19 as the floor, e.g. for tone-only patterns like Spring).
+    /// No tones — the stock release mutes its tones at the default Medium click
+    /// setting, and at kHz they're heard more than felt.
+    static func releaseSegment(after pressed: HapticPattern) -> [WaveSegment] {
+        let peak = pressed.segments?.map(\.click).max() ?? 0
+        return [WaveSegment(click: max(19, peak * releaseRatio))]
+    }
+
+    /// Level of the last click-release haptic, for the self-test.
+    private(set) var lastReleaseLevel: Double?
+
+    /// The mechanical "click back" when a click's fingers lift, at that click's intensity.
+    /// 0.4 (default) feels like stock. Cuts off a press haptic still playing — the fingers lifted.
+    func playRelease(level: Double, after pressed: HapticPattern) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.playRelease(level: level, after: pressed) }
+            return
+        }
+        lastReleaseLevel = level
+        if waveformsAvailable {
+            let g = bumpGeneration()
+            let gain = HapticLevel.gain(level)
+            waveQueue.async { [weak self] in self?.playSegments(Self.releaseSegment(after: pressed), gain: gain, generation: g) }
+        } else {
+            pulse(.release, intensity: Self.fallbackIntensity(level))
         }
     }
 

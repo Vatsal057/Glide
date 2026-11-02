@@ -469,6 +469,14 @@ final class GestureInputManager {
     }
 
     private var isForceClickEngaged: Bool = false
+    /// A force click already fired this press (latched until the level re-arms).
+    var isForceClickLatched: Bool { isForceClickEngaged }
+
+    /// A click is being held back until the press reaches its firmness threshold.
+    var isPressureClickPending: Bool {
+        pressureLock.lock(); defer { pressureLock.unlock() }
+        return pendingPressureClickFingers != nil
+    }
 
     func resetForceClickState() {
         isForceClickEngaged = false
@@ -512,6 +520,8 @@ final class GestureInputManager {
             if stillWaiting { fireClick(fingers: fingers) }
         }
         handleDeepPress(level: level)
+        // After the click / force-click dispatches above, so the build-up sees their outcome.
+        if let engine { DispatchQueue.main.async { engine.updatePressureHaptic(level: level) } }
     }
 
     /// A click that never reached its pressure threshold before release is dropped.

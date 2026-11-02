@@ -86,29 +86,21 @@ struct GeneralTab: View {
     private var hapticsCard: some View {
         Section {
             Toggle(isOn: Binding(get: { store.hapticFeedbackEnabled }, set: store.updateHapticFeedback)) {
-                RowLabel(title: "Haptic feedback", info: "A tap on the trackpad when Glide recognizes a gesture. Choosing a pattern below plays it.")
+                RowLabel(title: "Haptic feedback", info: "A tap on the trackpad when Glide recognizes a gesture. Set each gesture's haptic and intensity in Tuning, or in the gesture itself.")
             }
 
             if store.hapticFeedbackEnabled {
-                LabeledContent {
-                    Slider(value: Binding(get: { store.hapticStrength }, set: store.updateHapticStrength),
-                           in: 0...1) { editing in
-                        if !editing { HapticEngine.shared.play(.coinDrop) }   // feel the new level
-                    }
-                } label: {
-                    RowLabel(title: "Pattern strength",
-                             info: "How hard waveform patterns (Soft Tick, Tap, Knock, Heavy Impact, Double Tap, Triple Buzz, Rising, Falling, Heartbeat, Coin Drop, Rebound, Fireworks and Spring) play. The far right is the trackpad's maximum.")
-                }
-
-                DisclosureGroup("Customize patterns") {
+                DisclosureGroup("App Switcher & reciprocal haptics") {
                     ForEach(HapticEvent.allCases, id: \.self) { event in
-                        Picker(event.displayName, selection: Binding(
-                            get: { store.hapticAssignments[event] ?? event.defaultPattern },
-                            set: { store.updateHapticPattern($0, for: event) })) {
-                            ForEach(HapticPattern.allCases, id: \.self) { pattern in
-                                Text(pattern.displayName).tag(pattern)
-                            }
-                        }
+                        HapticRow(
+                            title: event.displayName,
+                            pattern: Binding(
+                                get: { store.hapticAssignments[event] ?? event.defaultPattern },
+                                set: { if let p = $0 { store.updateHapticPattern(p, for: event) } }),
+                            level: Binding(
+                                get: { store.hapticLevel(for: event.rawValue) },
+                                set: { store.updateHapticLevel($0, for: event.rawValue) }),
+                            resolved: { store.hapticAssignments[event] ?? event.defaultPattern })
                     }
                     HStack {
                         Spacer()

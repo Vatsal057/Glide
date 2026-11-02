@@ -861,14 +861,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let savedRules = Settings.shared.rules
         let savedHaptics = Settings.shared.hapticFeedbackEnabled
         let savedTuning = Settings.shared.tuning
+        // The user's own Tuning › Haptics cells would override the automatic patterns checked below.
+        let savedGestureHaptics = Settings.shared.gestureHaptics
+        let savedHapticLevels = Settings.shared.hapticLevels
+        Settings.shared.gestureHaptics = [:]
+        Settings.shared.hapticLevels = [:]
         defer {
             Settings.shared.rules = savedRules
             Settings.shared.hapticFeedbackEnabled = savedHaptics
             Settings.shared.tuning = savedTuning
+            Settings.shared.gestureHaptics = savedGestureHaptics
+            Settings.shared.hapticLevels = savedHapticLevels
         }
         Settings.shared.hapticFeedbackEnabled = true
         var testRule = GestureRule(name: "Test 3-Finger Click Knock", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
         testRule.hapticPattern = .knock
+        testRule.hapticIntensity = 0.9   // the release must follow it (checked at the physical release)
         Settings.shared.rules = [testRule]
 
         // Simulate 3 simultaneous fingers in state 4
@@ -935,6 +943,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let expectedRelease = expectedDedup + 1
         let releasedPulses = HapticEngine.shared.pulseCount
         let postReleaseDepressed = engine.isClickDepressed
+        let releaseLevel = HapticEngine.shared.lastReleaseLevel
+        print("[TEST-CLICK] Release level: \(String(describing: releaseLevel)) (expected 0.9, the click's intensity)")
+        let knockRelease = HapticEngine.releaseSegment(after: .knock)
+        let springRelease = HapticEngine.releaseSegment(after: .spring)
+        print("[TEST-CLICK] Release shape: after knock click=\(knockRelease[0].click) tones=\(knockRelease[0].tones.count) (exp 56, 0); after spring click=\(springRelease[0].click) (exp 19 floor)")
+        if releaseLevel != 0.9 || knockRelease[0].click != 56 || !knockRelease[0].tones.isEmpty
+            || springRelease[0].click != 19 || forceFailure {
+            print("[TEST-CLICK] ❌ FAILED: click release haptic ignored the click's intensity")
+            exit(1)
+        }
         print("[TEST-CLICK] Physical release check: pulseCount = \(releasedPulses), isClickDepressed = \(postReleaseDepressed) (expected \(expectedRelease))")
         if releasedPulses != expectedRelease || postReleaseDepressed {
             print("[TEST-CLICK] ❌ FAILED: Expected release pulse (pulseCount=\(expectedRelease)) and isClickDepressed=false, got pulseCount=\(releasedPulses), isClickDepressed=\(postReleaseDepressed)")
@@ -1017,6 +1035,82 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(1)
         }
 
+        // 6b. Pressure-driven playback: build-up / hit split, scrub forward + backward, hit at threshold.
+        if HapticEngine.shared.waveformsAvailable {
+            let fw = HapticPattern.fireworks.pressureParts!, coin = HapticPattern.coinDrop.pressureParts!
+            let knock = HapticPattern.knock.pressureParts!, rising = HapticPattern.rising.pressureParts!
+            print("[TEST-CLICK] Pressure split: fireworks \(fw.buildUp.count)+\(fw.hit.count) (exp 28+17, hit click \(fw.hit[0].click)), coin \(coin.buildUp.count) (exp 38), knock buildUp \(knock.buildUp.count) hit \(knock.hit.count) (exp 16 generic, 2), rising \(rising.buildUp.count)+\(rising.hit.count) (exp 24+1)")
+            let splitOK = fw.buildUp.count == 28 && fw.hit.count == 17 && fw.hit[0].click == 70
+                && coin.buildUp.count == 38 && knock.buildUp.count == WaveSegment.genericBuildUp.count
+                && knock.hit.count == 2 && rising.buildUp.count == 24 && rising.hit.count == 1
+
+            HapticEngine.shared.resetPulseCount()
+            HapticEngine.shared.pressureScrub(.fireworks, level: HapticLevel.default, fraction: 0.5)
+            let upIndex = HapticEngine.shared.scrubIndex
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            let upPulses = HapticEngine.shared.pulseCount
+            HapticEngine.shared.pressureScrub(.fireworks, level: HapticLevel.default, fraction: 0.25)
+            let downIndex = HapticEngine.shared.scrubIndex
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            let downPulses = HapticEngine.shared.pulseCount - upPulses
+            HapticEngine.shared.playHit(.fireworks, level: HapticLevel.default)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.0))
+            let hitPulses = HapticEngine.shared.pulseCount - upPulses - downPulses
+            print("[TEST-CLICK] Pressure scrub: up to \(String(describing: upIndex)) played \(upPulses) (exp 14, 4), back to \(String(describing: downIndex)) played \(downPulses) (exp 7, 4), hit \(hitPulses) (exp 17), scrub after hit \(String(describing: HapticEngine.shared.scrubIndex)) (exp nil)")
+            let scrubOK = upIndex == 14 && upPulses == 4 && downIndex == 7 && downPulses == 4
+                && hitPulses == 17 && HapticEngine.shared.scrubIndex == nil
+
+            var fwClick = GestureRule(name: "FW click", fingers: 3, direction: .click, action: .runShellCommand, script: "true")
+            fwClick.hapticPattern = .fireworks
+            HapticEngine.shared.resetPulseCount()
+            Haptic.forRule(fwClick)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.0))
+            let clickPulses = HapticEngine.shared.pulseCount
+            print("[TEST-CLICK] Click plays hit only: \(clickPulses) (exp 17, not the full 45)")
+            if !splitOK || !scrubOK || clickPulses != 17 {
+                print("[TEST-CLICK] ❌ FAILED: pressure-driven haptic playback")
+                exit(1)
+            }
+        }
+
+        // 7. Haptic resolution: gesture's own > Tuning cell (kind × fingers) > automatic,
+        //    for pattern and intensity; then a config.yaml round trip of all three.
+        do {
+            let savedCells = Settings.shared.gestureHaptics, savedLevels = Settings.shared.hapticLevels
+            let savedRulesForCells = Settings.shared.rules
+            let key = Haptic.cellKey(.swipeDown, fingers: 4)
+            var quit4 = GestureRule(name: "Quit 4", fingers: 4, direction: .swipeDown, action: .quitApp)
+            let quit3 = GestureRule(name: "Quit 3", fingers: 3, direction: .swipeDown, action: .quitApp)
+            Settings.shared.gestureHaptics = [:]; Settings.shared.hapticLevels = [:]
+            let auto = (Haptic.patternForRule(quit4), Haptic.levelForRule(quit4))
+            Settings.shared.gestureHaptics = [key: .spring]; Settings.shared.hapticLevels = [key: 0.8]
+            let cell = (Haptic.patternForRule(quit4), Haptic.levelForRule(quit4))
+            let neighbour = (Haptic.patternForRule(quit3), Haptic.levelForRule(quit3))
+            quit4.hapticPattern = .rebound; quit4.hapticIntensity = 0.2
+            let own = (Haptic.patternForRule(quit4), Haptic.levelForRule(quit4))
+
+            Settings.shared.rules = [quit4]
+            let yaml = GlideConfigSerializer.serialize(GlideConfig.fromSettings())
+            let parsed = GlideConfigParser.parse(yaml: yaml)
+            let trip = (parsed?.gestureHaptics[key], parsed?.hapticLevels[key],
+                        parsed?.toRules().first?.hapticPattern, parsed?.toRules().first?.hapticIntensity)
+
+            Settings.shared.gestureHaptics = savedCells; Settings.shared.hapticLevels = savedLevels
+            Settings.shared.rules = savedRulesForCells
+            let gains = [0, 0.4, 1].map(HapticLevel.gain)
+
+            print("[TEST-CLICK] Haptic resolution: auto=\(auto) cell=\(cell) neighbour=\(neighbour) own=\(own) gains=\(gains)")
+            print("[TEST-CLICK] Haptic config round trip: \(trip)")
+            let ok = auto == (.falling, HapticLevel.default) && cell == (.spring, 0.8)
+                && neighbour == (.falling, HapticLevel.default) && own == (.rebound, 0.2)
+                && abs(gains[0] - 0.25) < 1e-9 && abs(gains[1] - 1) < 1e-9 && abs(gains[2] - 8) < 1e-9
+                && trip.0 == "spring" && trip.1 == 0.8 && trip.2 == .rebound && trip.3 == 0.2
+            if !ok || forceFailure {
+                print("[TEST-CLICK] ❌ FAILED: haptic resolution / round trip mismatch")
+                exit(1)
+            }
+        }
+
         // Configure distinct pressure tiers across 3, 4, and 5 fingers
         var testTuning = Settings.shared.tuning
         testTuning.clickPressure = [0.0, 0.5, 1.0] // intensity 0, 0.5, 1 (linear)
@@ -1028,7 +1122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         var click5 = GestureRule(name: "Click 5", fingers: 5, direction: .click, action: .runShellCommand, script: "true")
         click3.hapticPattern = .knock
         click4.hapticPattern = .knock
-        click5.hapticPattern = .softTick   // any pattern scales, not just knock
+        click5.hapticPattern = .softTick
 
         let force3 = GestureRule(name: "Force 3", fingers: 3, direction: .forceClick, action: .runShellCommand, script: "true")
         let force4 = GestureRule(name: "Force 4", fingers: 4, direction: .forceClick, action: .runShellCommand, script: "true")
@@ -1042,14 +1136,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let pForce4 = forceFailure ? .none : Haptic.patternForRule(force4)
         let pForce5 = forceFailure ? .none : Haptic.patternForRule(force5)
 
-        // Firmness drives amplitude, not pulse count: same pulses, larger actuator scale.
-        let intensities = forceFailure ? [] : [3, 4, 5].map(Haptic.clickIntensity)
+        // Firmness no longer touches the haptic: a click's level is its own setting,
+        // whatever the firmness. actuationScale still maps level → stock pulse gain.
+        // Same click, firmness Normal vs Firm: its haptic level must not move.
+        let levelSoft = Haptic.levelForRule(click3)
+        var firmTuning = Settings.shared.tuning
+        firmTuning.clickPressure[0] = 1
+        Settings.shared.tuning = firmTuning
+        let levelFirm = forceFailure ? -1 : Haptic.levelForRule(click3)
+        Settings.shared.tuning = testTuning
         let strongScales = [0, 0.5, 1].map { HapticStrength.strong.actuationScale(intensity: $0) }
         let weakTop = HapticStrength.weak.actuationScale(intensity: 1)
-        print("[TEST-CLICK] Click firmness scaling: patterns=\(pClick3.rawValue),\(pClick4.rawValue),\(pClick5.rawValue) (exp knock,knock,soft_tick) intensity=\(intensities) (exp [0, 0.5, 1]) strongScale=\(strongScales) (exp [0, 1.2, 1.4]) weakTop=\(weakTop) (exp 2)")
-        if pClick3 != .knock || pClick4 != .knock || pClick5 != .softTick || intensities != [0, 0.5, 1]
+        print("[TEST-CLICK] Click firmness independence: patterns=\(pClick3.rawValue),\(pClick4.rawValue),\(pClick5.rawValue) (exp knock,knock,soft_tick) level at firmness 0 vs 1=\(levelSoft) vs \(levelFirm) (exp equal) strongScale=\(strongScales) (exp [0, 1.2, 1.4]) weakTop=\(weakTop) (exp 2)")
+        if pClick3 != .knock || pClick4 != .knock || pClick5 != .softTick || levelSoft != levelFirm
             || zip(strongScales, [0, 1.2, 1.4] as [Float]).contains(where: { abs($0 - $1) > 0.001 }) || weakTop != 2 {
-            print("[TEST-CLICK] ❌ FAILED: Click firmness did not scale haptic intensity correctly")
+            print("[TEST-CLICK] ❌ FAILED: Click firmness changed haptic pattern/level, or stock pulse scale is off")
             exit(1)
         }
 

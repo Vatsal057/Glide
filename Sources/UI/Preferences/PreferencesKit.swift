@@ -328,3 +328,46 @@ struct PadSurface: View {
             )
     }
 }
+
+// ─────────────────────────────────────────────
+// MARK: - HapticRow
+// ─────────────────────────────────────────────
+
+/// One haptic setting: a pattern menu plus an intensity slider. Changing
+/// either plays the haptic so the user feels the result.
+struct HapticRow: View {
+    let title: String
+    var info: String? = nil
+    /// Non-nil adds a first menu entry meaning "no choice here" (pattern = nil).
+    var automaticLabel: String? = nil
+    @Binding var pattern: HapticPattern?
+    @Binding var level: Double
+    /// What actually plays for the current choice (resolves Automatic).
+    var resolved: () -> HapticPattern
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(selection: Binding(get: { pattern }, set: { pattern = $0; preview() })) {
+                if let automaticLabel {
+                    Text(automaticLabel).tag(HapticPattern?.none)
+                    Divider()
+                }
+                ForEach(HapticPattern.allCases, id: \.self) {
+                    Text($0.displayName).tag(HapticPattern?.some($0))
+                }
+            } label: {
+                RowLabel(title: title, info: info)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "waveform.path").foregroundStyle(.secondary).imageScale(.small)
+                Slider(value: $level, in: 0...1) { editing in if !editing { preview() } }
+                    .accessibilityLabel("\(title) intensity")
+                Text("\(Int((level * 100).rounded()))%")
+                    .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+            }
+            .disabled(resolved() == .none)
+        }
+    }
+
+    private func preview() { HapticEngine.shared.play(resolved(), level: level) }
+}

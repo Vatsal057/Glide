@@ -20,7 +20,8 @@ Applies to gestures configured with distinct Slow or Fast speed triggers. Two th
 For continuous gestures (see [Smart filters & conditions](02-filters-and-conditions.md)), this setting adjusts the rate at which repeated actions fire as fingers continue moving.
 
 ### Click & Force Depth
-- **Click firmness:** Pressure threshold required before a multi-finger click registers. Whatever haptic the click uses gets linearly stronger as firmness rises: the Taptic Engine drives the same pulse harder, up to its maximum gain at Firm.
+- **Haptics:** Pattern and intensity (0–100%) for each gesture kind (click, force click, tap & hold, each swipe direction) and finger count (3, 4, 5). Automatic picks by what the gesture does: quitting falls, snapping knocks, window moves tap, force clicks scale with depth. A gesture's own haptic setting overrides its cell. Intensity 40% plays a pattern as designed; 100% is 8× that, up to the trackpad's maximum.
+- **Click firmness:** Pressure threshold required before a multi-finger click registers. It does not change the click's haptic; set that in Haptics.
 - **Force click depth:** Pressure required to trigger deep-press actions. Feedback scales dynamically with the configured threshold from a crisp Tap through to Heavy Impact.
 
 ### Trackpad Regions

@@ -289,6 +289,8 @@ final class GestureEngine {
         // track the gesture, not the outcome.
         if Settings.shared.hapticFeedbackEnabled && Haptic.patternForRule(rule) != .none {
             isClickDepressed = true
+            depressedClickLevel = Haptic.levelForRule(rule)   // the release matches the press:
+            depressedClickPattern = Haptic.patternForRule(rule) // same intensity, sized from its click
         }
         Haptic.forRule(rule)
         pendingClickTimeout?.cancel()
@@ -297,6 +299,8 @@ final class GestureEngine {
     }
 
     private(set) var isClickDepressed: Bool = false
+    private var depressedClickLevel: Double = HapticLevel.default
+    private var depressedClickPattern: HapticPattern = .knock
     var isClickPending: Bool { pendingClick != nil }
 
     /// Safety net for a missed mouse-up. While the left button is still physically
@@ -320,15 +324,43 @@ final class GestureEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + pendingClickSafetyTimeout, execute: timeout)
     }
 
+    /// Pressure → the build-up of the haptic this press is heading for: the click while
+    /// it waits on click firmness, then the force click up to its depth. The hit itself
+    /// plays from processClick / processForceClick at the threshold (`Haptic.forRule`).
+    /// Pressure only flows once the pad has physically clicked, so the build-up spans
+    /// physical click → threshold; a click at Normal firmness has no range and just hits.
+    func updatePressureHaptic(level: Float) {
+        guard Settings.shared.hapticFeedbackEnabled else { return }
+        let n = TouchTracker.getThreeFingerCount()
+        guard n >= 3 else { return }
+        let tuning = Settings.shared.tuning
+        let clickT = tuning.clickThreshold(fingers: n), forceT = tuning.forceThreshold(fingers: n)
+        let modifiers = captureModifiers()
+        if inputManager.isPressureClickPending, clickT > 0,
+           let rule = GestureRuleResolver.bestRule(fingers: n, direction: .click, modifiers: modifiers) {
+            HapticEngine.shared.pressureScrub(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
+                                              fraction: Double(level / clickT))
+            return
+        }
+        let start = min(clickT, forceT)
+        guard !inputManager.isForceClickLatched, level < forceT, forceT > start,
+              let rule = GestureRuleResolver.forceClickRule(
+                fingers: n, cx: currentCentroidX, cy: currentCentroidY,
+                margin: tuning.forceClickMargin, modifiers: modifiers) else { return }
+        HapticEngine.shared.pressureScrub(Haptic.patternForRule(rule), level: Haptic.levelForRule(rule),
+                                          fraction: Double((level - start) / (forceT - start)))
+    }
+
     /// Called when the physical click is released (buttonState == 0 or leftMouseUp).
     /// Fires any pending click and plays the mechanical release haptic.
     func processClickRelease() {
+        HapticEngine.shared.endPressureScrub()
         inputManager.cancelPendingPressureClick()
         flushPendingClick()
         if isClickDepressed {
             isClickDepressed = false
             if Settings.shared.hapticFeedbackEnabled {
-                HapticEngine.shared.pulse(.release)
+                HapticEngine.shared.playRelease(level: depressedClickLevel, after: depressedClickPattern)
             }
         }
     }
