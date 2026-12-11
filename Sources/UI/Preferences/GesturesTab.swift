@@ -56,7 +56,7 @@ struct GesturesTab: View {
                     Text("All").tag(RuleFilter.all)
                     ForEach(3...5, id: \.self) { n in
                         Text("\(n)").tag(RuleFilter.fingers(n))
-                            .help("\(n)-finger gestures")
+                            .help(Text(String(format: String(localized: "%lld-finger gestures"), n)))
                     }
                     Image(systemName: "keyboard").tag(RuleFilter.keyboard)
                         .help("Keyboard shortcuts")
@@ -68,7 +68,7 @@ struct GesturesTab: View {
 
                 List(selection: $selectedRule) {
                     ForEach(visibleGroups, id: \.fingers) { group in
-                        Section("\(group.fingers) Fingers") {
+                        Section(header: Text(String(format: String(localized: "%lld Fingers"), group.fingers))) {
                             ForEach(group.rules) { rule in
                                 RuleRow(rule: rule)
                                     .tag(rule.id)
@@ -96,7 +96,9 @@ struct GesturesTab: View {
                 HStack {
                     addMenu
                     Spacer()
-                    Text("\(store.rules.filter(\.isActive).count) active · \(store.rules.filter { !$0.isDraft }.count) total")
+                    Text(String(format: String(localized: "%lld active · %lld total"),
+                                store.rules.filter(\.isActive).count,
+                                store.rules.filter { !$0.isDraft }.count))
                         .foregroundStyle(.secondary)
                         .font(.caption)
                         .monospacedDigit()
@@ -221,9 +223,9 @@ struct RuleRow: View {
         if rule.isKeyboardBinding {
             parts.append(rule.triggerShortcut?.displayString ?? "No shortcut set")
         } else {
-            parts.append([modifierSymbol, rule.direction.rawValue].compactMap { $0 }.joined(separator: " "))
-            if rule.direction == .forceClick && rule.zone != .any { parts.append(rule.zone.rawValue) }
-            if rule.direction.hasSpeed && rule.speed != .any { parts.append(rule.speed.rawValue.capitalized) }
+            parts.append([modifierSymbol, rule.direction.displayName].compactMap { $0 }.joined(separator: " "))
+            if rule.direction == .forceClick && rule.zone != .any { parts.append(rule.zone.displayName) }
+            if rule.direction.hasSpeed && rule.speed != .any { parts.append(rule.speed.displayName) }
         }
         if rule.appFilter != nil { parts.append(store.appFilterLabel(for: rule.appFilter)) }
         return parts.joined(separator: " · ")
@@ -317,7 +319,7 @@ struct RuleEditor: View {
 
     private var reservedBanner: String? {
         guard store.appSwitcher.enabled else { return nil }
-        return "3-finger left/right swipes belong to App Switcher. Hold a modifier key to use them here."
+        return String(localized: "3-finger left/right swipes belong to App Switcher. Hold a modifier key to use them here.")
     }
 
     var body: some View {
@@ -451,7 +453,7 @@ struct RuleEditor: View {
 
                         Picker("Gesture", selection: $rule.direction) {
                             ForEach(availableDirections, id: \.self) { dir in
-                                Label(dir.rawValue, systemImage: dir.iconName).tag(dir)
+                                Label(dir.displayName, systemImage: dir.iconName).tag(dir)
                             }
                         }
                         .onChange(of: rule.modifierFilter) { _ in
@@ -465,14 +467,14 @@ struct RuleEditor: View {
 
                         Picker("Modifier", selection: $rule.modifierFilter) {
                             ForEach(ModifierFilter.allCases, id: \.self) { m in
-                                Text(m.rawValue).tag(m)
+                                Text(m.displayName).tag(m)
                             }
                         }
 
                         if rule.direction.hasSpeed {
                             Picker("Speed", selection: $rule.speed) {
                                 ForEach(GestureSpeed.allCases, id: \.self) { s in
-                                    Text(s.rawValue.capitalized).tag(s)
+                                    Text(s.displayName).tag(s)
                                 }
                             }
                             .pickerStyle(.segmented)
@@ -481,7 +483,7 @@ struct RuleEditor: View {
                         if rule.direction == .forceClick {
                             Picker("Trackpad Zone", selection: $rule.zone) {
                                 ForEach(TrackpadZone.allCases, id: \.self) { z in
-                                    Text(z.rawValue).tag(z)
+                                    Text(z.displayName).tag(z)
                                 }
                             }
                         }
@@ -563,7 +565,7 @@ struct RuleEditor: View {
 
                         Picker("Window State", selection: $rule.windowStateFilter) {
                             ForEach(WindowStateFilter.allCases, id: \.self) { w in
-                                Text(w.rawValue).tag(w)
+                                Text(w.displayName).tag(w)
                             }
                         }
 
@@ -576,9 +578,9 @@ struct RuleEditor: View {
                                     set: { rule.reciprocalAction = $0 }
                                 )) {
                                     ForEach(categorizedActions, id: \.0) { cat, actions in
-                                        Section(cat) {
+                                        Section(L(cat)) {
                                             ForEach(actions, id: \.self) { action in
-                                                Label(action.rawValue, systemImage: action.iconName).tag(action)
+                                                Label(action.displayName, systemImage: action.iconName).tag(action)
                                             }
                                         }
                                     }
@@ -599,9 +601,9 @@ struct RuleEditor: View {
     private var primaryActionRows: some View {
         Picker("Action", selection: $rule.action) {
             ForEach(categorizedActions, id: \.0) { cat, actions in
-                Section(cat) {
+                Section(L(cat)) {
                     ForEach(actions, id: \.self) { action in
-                        Label(action.rawValue, systemImage: action.iconName).tag(action)
+                        Label(action.displayName, systemImage: action.iconName).tag(action)
                     }
                 }
             }
@@ -728,9 +730,9 @@ struct RuleEditor: View {
     ) -> some View {
         Picker(label, selection: action) {
             ForEach(continuousActions, id: \.0) { cat, actions in
-                Section(cat) {
+                Section(L(cat)) {
                     ForEach(actions, id: \.self) { a in
-                        Label(a.rawValue, systemImage: a.iconName).tag(a)
+                        Label(a.displayName, systemImage: a.iconName).tag(a)
                     }
                 }
             }
@@ -854,7 +856,7 @@ struct MenuItemPickerSheet: View {
             Text("Choose Menu Item")
                 .font(.headline)
 
-            Text("Target: \(targetLabel)")
+            Text(String(format: String(localized: "Target: %@"), targetLabel))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

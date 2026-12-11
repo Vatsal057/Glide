@@ -200,7 +200,8 @@ private struct OnboardingView: View {
             Spacer()
 
             PageDots(count: pageCount, current: page)
-                .accessibilityLabel("Step \(page + 1) of \(pageCount)")
+                .accessibilityLabel(Text(String(format: String(localized: "Step %lld of %lld"),
+                                                page + 1, pageCount)))
 
             Spacer()
 

@@ -58,9 +58,9 @@ struct PageHeader: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                Text(L(title))
                     .font(.title3.weight(.semibold))
-                Text(summary)
+                Text(L(summary))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -69,7 +69,7 @@ struct PageHeader: View {
             Spacer(minLength: 12)
 
             if let isOn {
-                Toggle("Enable \(title)", isOn: isOn)
+                Toggle(String(format: String(localized: "Enable %@"), title), isOn: isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
@@ -84,7 +84,7 @@ struct Hint: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text)
+        Text(L(text))
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -102,11 +102,11 @@ struct InfoButton: View {
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)
-        .help(text)
+        .help(Text(L(text)))
         .accessibilityLabel("More info")
-        .accessibilityHint(text)
+        .accessibilityHint(Text(L(text)))
         .popover(isPresented: $shown, arrowEdge: .bottom) {
-            Text(text)
+            Text(L(text))
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 260, alignment: .leading)
@@ -124,11 +124,11 @@ struct RowLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                Text(title)
+                Text(L(title))
                 if let info { InfoButton(text: info) }
             }
             if let caption {
-                Text(caption)
+                Text(L(caption))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -161,7 +161,7 @@ struct ResetSection: View {
         Section {
             HStack {
                 Spacer()
-                Button(title) { withAnimation(.easeOut(duration: 0.2)) { action() } }
+                Button(L(title)) { withAnimation(.easeOut(duration: 0.2)) { action() } }
             }
         }
     }
@@ -192,15 +192,15 @@ struct FriendlySlider: View {
                 }
             }
             // ponytail: labelsHidden, or a grouped Form gives the slider a label column
-            Slider(value: $value, in: 0...1) { Text(title) }
+            Slider(value: $value, in: 0...1) { Text(L(title)) }
                 .labelsHidden()
                 .padding(.top, 2)
                 .accessibilityValue(valueText ?? "")
             if !leftLabel.isEmpty || !rightLabel.isEmpty {
                 HStack {
-                    Text(leftLabel)
+                    Text(L(leftLabel))
                     Spacer()
-                    Text(rightLabel)
+                    Text(L(rightLabel))
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -223,7 +223,7 @@ struct SliderRow<T: BinaryFloatingPoint>: View {
         LabeledContent {
             HStack(spacing: 10) {
                 Slider(value: Binding(get: { Double(value) }, set: { value = T($0) }),
-                       in: Double(range.lowerBound)...Double(range.upperBound)) { Text(label) }
+                       in: Double(range.lowerBound)...Double(range.upperBound)) { Text(L(label)) }
                     .labelsHidden()
                     .frame(minWidth: 140, maxWidth: 240)
                 Text(String(format: format, Double(value)))
@@ -264,7 +264,9 @@ struct StatusLabel: View {
 
     var body: some View {
         Label {
-            Text(text).foregroundStyle(kind == .info ? .secondary : .primary)
+            // L() localizes both the literal call sites (English source text)
+            // and passes already-translated runtime strings through unchanged.
+            Text(L(text)).foregroundStyle(kind == .info ? .secondary : .primary)
         } icon: {
             Image(systemName: icon).foregroundStyle(color)
         }
@@ -300,9 +302,9 @@ struct EmptyHint: View {
                 .font(.largeTitle)
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
-            Text(title)
+            Text(L(title))
                 .font(.headline)
-            Text(message)
+            Text(L(message))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -349,7 +351,7 @@ struct HapticRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Picker(selection: Binding(get: { pattern }, set: { pattern = $0; preview() })) {
                 if let automaticLabel {
-                    Text(automaticLabel).tag(HapticPattern?.none)
+                    Text(L(automaticLabel)).tag(HapticPattern?.none)
                     Divider()
                 }
                 ForEach(HapticPattern.allCases, id: \.self) {
@@ -361,7 +363,7 @@ struct HapticRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "waveform.path").foregroundStyle(.secondary).imageScale(.small)
                 Slider(value: $level, in: 0...1) { editing in if !editing { preview() } }
-                    .accessibilityLabel("\(title) intensity")
+                    .accessibilityLabel(Text(String(format: String(localized: "%@ intensity"), title)))
                 Text("\(Int((level * 100).rounded()))%")
                     .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
             }

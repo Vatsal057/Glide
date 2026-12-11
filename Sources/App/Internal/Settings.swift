@@ -21,6 +21,9 @@ enum GestureDirection: String, Codable, CaseIterable {
 
     /// Directions with a movement axis — the only ones with speed tiers.
     var hasSpeed: Bool { !isClickLike }
+
+    /// Localized display name; `rawValue` stays the persisted identity.
+    var displayName: String { L(rawValue) }
 }
 
 enum GestureSpeed: String, Codable, CaseIterable {
@@ -30,11 +33,15 @@ enum GestureSpeed: String, Codable, CaseIterable {
     case fast   = "Fast"
 
     static var allCases: [GestureSpeed] { [.slow, .normal, .fast] }
+
+    var displayName: String { L(rawValue) }
 }
 
 enum WindowTargetingMode: String, Codable, CaseIterable {
     case focusedThenCursor = "Focused Window First"
     case cursorThenFocused = "Window Under Cursor First"
+
+    var displayName: String { L(rawValue) }
 }
 
 /// Restricts a gesture rule to the frontmost window's layout state.
@@ -50,6 +57,8 @@ enum ModifierFilter: String, Codable, CaseIterable {
     case commandHeld   = "⌘ Command Held"
     case commandNotHeld = "⌘ Command Not Held"
     case noModifiers   = "No Modifier Keys"
+
+    var displayName: String { L(rawValue) }
 
     init?(yamlValue: String?) {
         guard let yamlValue else { return nil }
@@ -130,6 +139,8 @@ enum WindowStateFilter: String, Codable, CaseIterable {
     case notFullscreen  = "Not Fullscreen"
     case maximized      = "Maximized"
     case notMaximized   = "Not Maximized"
+
+    var displayName: String { L(rawValue) }
 
     /// Legacy `app_filter` values in config.yaml.
     init?(legacyAppFilter value: String) {
@@ -228,6 +239,9 @@ enum GestureAction: String, Codable, CaseIterable {
     case openFinder                = "Open Finder"
     case openDownloads             = "Open Downloads"
     case doNothing        = "Do Nothing"
+
+    /// Localized display name; `rawValue` stays the persisted identity.
+    var displayName: String { L(rawValue) }
 
     /// Grouped for the preferences action picker.
     static let catalog: [(category: String, actions: [GestureAction])] = [
@@ -361,12 +375,12 @@ struct GestureRule: Codable, Identifiable, Equatable {
     var displayName: String {
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
         if action == .customShortcut, let s = customShortcut, s.isValid {
-            return "Shortcut: \(s.displayString)"
+            return String(format: String(localized: "Shortcut: %@"), s.displayString)
         }
         if action == .advancedKeyboard, !advancedKeyboard.isEmpty {
-            return "Advanced Keyboard"
+            return String(localized: "Advanced Keyboard")
         }
-        return menuItemLabel ?? action.rawValue
+        return menuItemLabel ?? action.displayName
     }
 
     /// True when the trigger combo can be registered as a global hotkey.
@@ -575,9 +589,9 @@ enum AppSwitcherStyle: String, Codable, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .newer:
-            return "Newer (App Switcher UI)"
+            return String(localized: "Newer (App Switcher UI)")
         case .legacy:
-            return "Legacy (Keyboard Shortcuts)"
+            return String(localized: "Legacy (Keyboard Shortcuts)")
         }
     }
 }
@@ -651,10 +665,10 @@ enum TrackPointActivationMode: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .twoFingerHold: return "Two-Finger Hold"
-        case .cornerZone:    return "Corner Hold"
-        case .anywhere:      return "One-Finger Hold"
-        case .doubleTapHold: return "Double-Tap & Hold"
+        case .twoFingerHold: return String(localized: "Two-Finger Hold")
+        case .cornerZone:    return String(localized: "Corner Hold")
+        case .anywhere:      return String(localized: "One-Finger Hold")
+        case .doubleTapHold: return String(localized: "Double-Tap & Hold")
         }
     }
 }

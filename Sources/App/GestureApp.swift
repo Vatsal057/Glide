@@ -40,6 +40,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
 
+        if CommandLine.arguments.contains("--test-localization") {
+            runLocalizationVerification()
+            exit(0)
+        }
+
         if CommandLine.arguments.contains("--test-click-pressure") {
             runClickPressureVerification(forceFailure: false)
             exit(0)
@@ -863,6 +868,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
 
         print("[TEST-HAPTIC-REACQUIRE] ✅ PASSED — if the second knock felt weak or silent, the recovery did not take.")
+    }
+
+    /// Prints how representative strings from every localization layer resolve
+    /// under the process's current preferred localization. Verify a table with:
+    ///   Glide --test-localization -AppleLanguages '(ko)'   → Korean samples
+    ///   Glide --test-localization -AppleLanguages '(en)'   → English samples
+    /// The last line proves the English fallback for keys no table translates.
+    private func runLocalizationVerification() {
+        print("[TEST-LOCALIZATION] preferred: \(Bundle.main.preferredLocalizations)")
+        print("[TEST-LOCALIZATION] SwiftUI key : \(L("Enable Gestures"))")
+        print("[TEST-LOCALIZATION] direction   : \(GestureDirection.forceClick.displayName)")
+        print("[TEST-LOCALIZATION] action      : \(GestureAction.runShellCommand.displayName)")
+        print("[TEST-LOCALIZATION] edge action : \(EdgeAction.volume.displayName)")
+        print("[TEST-LOCALIZATION] zone        : \(TrackpadZone.topLeft.displayName)")
+        print("[TEST-LOCALIZATION] haptic      : \(HapticPattern.knock.displayName)")
+        print("[TEST-LOCALIZATION] format      : \(String(format: String(localized: "%lld active gestures"), 3))")
+        print("[TEST-LOCALIZATION] fallback    : \(L("This key is in no table"))")
     }
 
     @MainActor

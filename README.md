@@ -152,6 +152,7 @@ Detailed documentation is available in the [docs/](docs/) directory:
 - [Permissions](docs/10-permissions.md) — Why Accessibility and Screen Recording permissions are used.
 - [Troubleshooting](docs/11-troubleshooting.md) — Common questions and resolution steps.
 - [Trackpad Edge Controls](docs/12-edge-controls.md) — Edge slider architecture and sensitivity tuning.
+- [Localization](docs/13-localization.md) — How Glide follows the macOS language, and how to contribute translations.
 
 ## Contributing
 

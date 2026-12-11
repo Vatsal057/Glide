@@ -190,6 +190,19 @@ fi
 
 
 # ─────────────────────────────────────────────────────────────
+# Copy localization tables (en.lproj, ko.lproj, …)
+# ─────────────────────────────────────────────────────────────
+
+if [[ -d "$SCRIPT_DIR/Localization" ]]; then
+    for lproj in "$SCRIPT_DIR"/Localization/*.lproj; do
+        [[ -d "$lproj" ]] || continue
+        cp -R "$lproj" "$RESOURCES/"
+        echo "Localization: $(basename "$lproj") copied"
+    done
+fi
+
+
+# ─────────────────────────────────────────────────────────────
 # Collect Swift sources
 # ─────────────────────────────────────────────────────────────
 

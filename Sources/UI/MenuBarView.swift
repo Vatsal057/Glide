@@ -26,7 +26,8 @@ struct MenuBarView: View {
 
         Divider()
 
-        Text("\(preferencesStore.rules.filter(\.isActive).count) active gestures")
+        Text(String(format: String(localized: "%lld active gestures"),
+                    preferencesStore.rules.filter(\.isActive).count))
             .foregroundStyle(.secondary)
 
         Divider()
@@ -50,7 +51,7 @@ struct MenuBarView: View {
     private var updateItem: some View {
         switch updater.state {
         case .available(let update):
-            Button("Install Update \(update.tag)…") {
+            Button(String(format: String(localized: "Install Update %@…"), update.tag)) {
                 showPreferences(tab: .general)
                 updater.downloadAndInstall(update)
             }

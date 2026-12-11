@@ -328,8 +328,8 @@ struct TrackPointZonePicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(zone.rawValue)
-        .accessibilityLabel(zone.rawValue)
+        .help(Text(zone.displayName))
+        .accessibilityLabel(Text(zone.displayName))
         .accessibilityAddTraits(active ? [.isSelected] : [])
         .position(center(for: zone, in: bounds, zoneSize: size))
     }

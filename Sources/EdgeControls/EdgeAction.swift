@@ -21,14 +21,14 @@ enum EdgeAction: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .none:              return "None"
-        case .appSwitcher:       return "App Switcher Scrub"
-        case .scroll:            return "Scroll"
-        case .volume:            return "Volume"
-        case .brightness:        return "Display Brightness"
-        case .keyboardBacklight: return "Keyboard Backlight"
-        case .microphone:        return "Microphone Gain"
-        case .nightShift:        return "Night Shift Warmth"
+        case .none:              return String(localized: "None")
+        case .appSwitcher:       return String(localized: "App Switcher Scrub")
+        case .scroll:            return String(localized: "Scroll")
+        case .volume:            return String(localized: "Volume")
+        case .brightness:        return String(localized: "Display Brightness")
+        case .keyboardBacklight: return String(localized: "Keyboard Backlight")
+        case .microphone:        return String(localized: "Microphone Gain")
+        case .nightShift:        return String(localized: "Night Shift Warmth")
         }
     }
 
@@ -85,10 +85,10 @@ enum TrackpadPhysicalEdge: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .top:    return "Top Edge"
-        case .bottom: return "Bottom Edge"
-        case .left:   return "Left Edge"
-        case .right:  return "Right Edge"
+        case .top:    return String(localized: "Top Edge")
+        case .bottom: return String(localized: "Bottom Edge")
+        case .left:   return String(localized: "Left Edge")
+        case .right:  return String(localized: "Right Edge")
         }
     }
 

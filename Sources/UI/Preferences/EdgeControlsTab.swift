@@ -386,7 +386,8 @@ private struct InteractiveEdgeDiagram: View {
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel("\(edge.displayName): \(action.displayName)")
+            .accessibilityLabel(Text(String(format: String(localized: "%@: %@"),
+                                            edge.displayName, action.displayName)))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

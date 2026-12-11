@@ -83,7 +83,7 @@ struct PreferencesWindow: View {
                 case .general:       GeneralTab()
                 }
             }
-            .navigationTitle(selectedTab.rawValue)
+            .navigationTitle(L(selectedTab.rawValue))
         }
         // ponytail: bounded so sliders never stretch across a full-screen window
         .frame(minWidth: 860, idealWidth: 980, maxWidth: 1240,
@@ -99,14 +99,17 @@ struct PreferencesWindow: View {
 
     private func sidebarRow(_ tab: PrefsTab) -> some View {
         HStack {
-            Label(tab.rawValue, systemImage: tab.systemImage)
+            Label(L(tab.rawValue), systemImage: tab.systemImage)
             Spacer()
             if let on = isFeatureOn(tab) {
                 Circle()
                     .fill(on ? Color.accentColor : Color.secondary.opacity(0.35))
                     .frame(width: 6, height: 6)
                     .accessibilityLabel(on ? "On" : "Off")
-                    .help(on ? "\(tab.rawValue) is on" : "\(tab.rawValue) is off")
+                    .help(Text(String(format: on
+                                      ? String(localized: "%@ is on")
+                                      : String(localized: "%@ is off"),
+                                      L(tab.rawValue))))
             }
         }
     }
@@ -136,7 +139,8 @@ struct PreferencesWindow: View {
                          ? (preferencesStore.accessibilityGranted ? "Glide is on" : "Needs permission")
                          : "Glide is paused")
                         .font(.callout.weight(.medium))
-                    Text("\(preferencesStore.rules.filter(\.isActive).count) gestures active")
+                    Text(String(format: String(localized: "%lld gestures active"),
+                                preferencesStore.rules.filter(\.isActive).count))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

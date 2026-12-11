@@ -15,6 +15,9 @@ enum TrackpadZone: String, Codable, CaseIterable {
     case leftEdge    = "Left Edge"
     case rightEdge   = "Right Edge"
 
+    /// Localized display name; `rawValue` stays the persisted identity.
+    var displayName: String { L(rawValue) }
+
     /// Which corner the normalized centroid falls in, or nil for the center.
     /// MT coords: x = 0 left → 1 right, y = 0 bottom → 1 top. `margin` is each
     /// corner's reach along both axes (0.35 → outer 35% on each side).

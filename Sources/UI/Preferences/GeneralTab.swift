@@ -132,9 +132,10 @@ struct GeneralTab: View {
                                 .foregroundStyle(.orange)
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(conflict.native.title)
+                                Text(L(conflict.native.title))
                                     .font(.callout.weight(.medium))
-                                Text("Collides with: \(conflict.glideTriggers.joined(separator: ", "))")
+                                Text(String(format: String(localized: "Collides with: %@"),
+                                            conflict.glideTriggers.joined(separator: ", ")))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -175,7 +176,7 @@ struct GeneralTab: View {
                             Image(systemName: "slash.circle")
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 2)
-                            Text(gesture.title)
+                            Text(L(gesture.title))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -290,7 +291,8 @@ struct GeneralTab: View {
             StatusLabel(text: "You're on the latest version", kind: .ok)
 
         case .available(let update):
-            Label("Update available — \(update.tag)", systemImage: "arrow.down.circle.fill")
+            Label(String(format: String(localized: "Update available — %@"), update.tag),
+                  systemImage: "arrow.down.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Color.accentColor)
                 .materialPill()
@@ -312,7 +314,7 @@ struct GeneralTab: View {
             }
 
         case .installed(let version):
-            StatusLabel(text: "Updated to v\(version) — relaunch to finish", kind: .ok)
+            StatusLabel(text: String(format: String(localized: "Updated to v%@ — relaunch to finish"), version), kind: .ok)
 
         case .manualInstall(_, let reason):
             Label(reason, systemImage: "exclamationmark.triangle.fill")
@@ -383,7 +385,7 @@ struct GeneralTab: View {
             if let alert = store.configAlert {
                 switch alert {
                 case .exportSuccess(let path):
-                    StatusLabel(text: "Exported to \(path)", kind: .ok)
+                    StatusLabel(text: String(format: String(localized: "Exported to %@"), path), kind: .ok)
                 case .importSuccess:
                     StatusLabel(text: "Configuration imported.", kind: .ok)
                 case .error(let msg):

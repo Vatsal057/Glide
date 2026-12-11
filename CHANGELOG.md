@@ -45,6 +45,16 @@
 - Preference pages standardized on a shared kit; the window no longer holds
   its full view tree (~14 MB) in memory after being closed.
 
+### Localization
+
+- Glide now follows the macOS system language, with a full **Korean**
+  translation of the preferences UI, gesture vocabulary, action names,
+  permissions, and conflict warnings. English remains the source language;
+  untranslated strings fall back to English.
+- Translations live in `Localization/*.lproj/Localizable.strings`. The
+  workflow for translators and contributors is documented in
+  `docs/13-localization.md`.
+
 ## 2.4.0
 
 ### Gestures

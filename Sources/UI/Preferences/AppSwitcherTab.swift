@@ -252,7 +252,7 @@ struct AppSwitcherTab: View {
         Section("Behavior") {
             Toggle(isOn: switcherBinding(\.restoreMinimizedOnCommit)) {
                 RowLabel(title: "Restore minimized windows in fallback",
-                         info: "Glide\'s switcher always restores just the window you pick. This is for when it falls back to the macOS switcher.")
+                         info: "Glide's switcher always restores just the window you pick. This is for when it falls back to the macOS switcher.")
             }
         }
     }

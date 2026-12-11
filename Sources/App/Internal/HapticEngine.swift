@@ -86,20 +86,20 @@ enum HapticPattern: String, CaseIterable, Codable {
 
     var displayName: String {
         switch self {
-        case .none:        return "None"
-        case .softTick:    return "Soft Tick"
-        case .tap:         return "Tap"
-        case .knock:       return "Knock"
-        case .heavyImpact: return "Heavy Impact"
-        case .doubleTap:   return "Double Tap"
-        case .tripleBuzz:  return "Triple Buzz"
-        case .rising:      return "Rising"
-        case .falling:     return "Falling"
-        case .heartbeat:   return "Heartbeat"
-        case .coinDrop:    return "Coin Drop"
-        case .rebound:     return "Rebound"
-        case .fireworks:   return "Fireworks"
-        case .spring:      return "Spring"
+        case .none:        return String(localized: "None")
+        case .softTick:    return String(localized: "Soft Tick")
+        case .tap:         return String(localized: "Tap")
+        case .knock:       return String(localized: "Knock")
+        case .heavyImpact: return String(localized: "Heavy Impact")
+        case .doubleTap:   return String(localized: "Double Tap")
+        case .tripleBuzz:  return String(localized: "Triple Buzz")
+        case .rising:      return String(localized: "Rising")
+        case .falling:     return String(localized: "Falling")
+        case .heartbeat:   return String(localized: "Heartbeat")
+        case .coinDrop:    return String(localized: "Coin Drop")
+        case .rebound:     return String(localized: "Rebound")
+        case .fireworks:   return String(localized: "Fireworks")
+        case .spring:      return String(localized: "Spring")
         }
     }
 
@@ -347,10 +347,10 @@ enum HapticEvent: String, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .switcherOpen:      return "App Switcher Open"
-        case .switcherStep:      return "App Switcher Step"
-        case .switcherCommit:    return "App Switcher Commit"
-        case .reciprocal:        return "Reciprocal Gesture"
+        case .switcherOpen:      return String(localized: "App Switcher Open")
+        case .switcherStep:      return String(localized: "App Switcher Step")
+        case .switcherCommit:    return String(localized: "App Switcher Commit")
+        case .reciprocal:        return String(localized: "Reciprocal Gesture")
         }
     }
 

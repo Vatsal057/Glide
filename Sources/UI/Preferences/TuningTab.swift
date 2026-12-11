@@ -331,7 +331,7 @@ struct TuningTab: View {
             ForEach(GestureDirection.allCases, id: \.self) { direction in
                 let key = Haptic.cellKey(direction, fingers: selectedHapticFingers)
                 HapticRow(
-                    title: direction.rawValue,
+                    title: direction.displayName,
                     automaticLabel: "Automatic",
                     pattern: Binding(get: { store.gestureHaptics[key] },
                                      set: { store.updateGestureHaptic($0, for: key) }),
@@ -373,7 +373,8 @@ struct TuningTab: View {
             )
             AngleToleranceCompass(angleDegrees: Double(store.tuning.swipeAngleTolerance))
                 .frame(height: 160)
-                .accessibilityLabel("Direction cones, \(Int(store.tuning.swipeAngleTolerance)) degrees either side")
+                .accessibilityLabel(Text(String(format: String(localized: "Direction cones, %lld degrees either side"),
+                                                Int(store.tuning.swipeAngleTolerance))))
         }
 
         Section("Swipe Speed") {

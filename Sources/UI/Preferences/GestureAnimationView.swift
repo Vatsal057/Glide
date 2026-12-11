@@ -155,7 +155,7 @@ struct GestureAnimationView: View {
         HStack(spacing: 3) {
             Image(systemName: speedIconName)
                 .font(.system(size: 8.5, weight: .bold))
-            Text(speed.rawValue.capitalized)
+            Text(speed.displayName)
                 .font(.system(size: 9.5, weight: .medium))
         }
         .foregroundStyle(speedColor)
@@ -260,7 +260,7 @@ struct GestureAnimationView: View {
             VStack {
                 Spacer()
                 HStack {
-                    Text(zone.rawValue)
+                    Text(zone.displayName)
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 4)
@@ -746,7 +746,8 @@ struct GestureAnimationView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("\(fingerCount)-finger \(direction.rawValue.lowercased())")
+                Text(String(format: String(localized: "%lld-finger %@"),
+                            fingerCount, direction.displayName.lowercased()))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
@@ -754,7 +755,7 @@ struct GestureAnimationView: View {
                     Text("•")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
-                    Text(speed.rawValue.capitalized)
+                    Text(speed.displayName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(speedColor)
                 }
@@ -763,7 +764,7 @@ struct GestureAnimationView: View {
                     Text("•")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
-                    Text(zone.rawValue)
+                    Text(zone.displayName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -778,7 +779,7 @@ struct GestureAnimationView: View {
                 HStack(spacing: 3) {
                     Image(systemName: action.iconName)
                         .font(.system(size: 10))
-                    Text(action.rawValue)
+                    Text(action.displayName)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
                 }

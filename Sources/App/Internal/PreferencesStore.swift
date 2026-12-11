@@ -294,8 +294,8 @@ final class PreferencesStore: ObservableObject {
     // ── YAML Config Export — copies live file to user-chosen location ──
     func exportConfig() {
         let panel = NSSavePanel()
-        panel.title                    = "Export Glide Config"
-        panel.nameFieldLabel           = "Save As:"
+        panel.title                    = String(localized: "Export Glide Config")
+        panel.nameFieldLabel           = String(localized: "Save As:")
         panel.nameFieldStringValue     = "glide_config.yaml"
         panel.allowedContentTypes      = [.yaml]
         panel.canCreateDirectories     = true
@@ -303,21 +303,21 @@ final class PreferencesStore: ObservableObject {
         if GlideConfigStore.shared.exportTo(url) {
             configAlert = .exportSuccess(url.lastPathComponent)
         } else {
-            configAlert = .error("Export failed — check file permissions.")
+            configAlert = .error(String(localized: "Export failed — check file permissions."))
         }
     }
 
     // ── YAML Config Import — loads file, applies, saves to live path ──
     func importConfig() {
         let panel = NSOpenPanel()
-        panel.title                   = "Import Glide Config"
+        panel.title                   = String(localized: "Import Glide Config")
         panel.allowedContentTypes     = [.yaml]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories    = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         guard let config = GlideConfigStore.shared.inspect(url) else {
-            configAlert = .error("File is not a valid Glide config.")
+            configAlert = .error(String(localized: "File is not a valid Glide config."))
             return
         }
 
@@ -332,7 +332,7 @@ final class PreferencesStore: ObservableObject {
             reload()
             configAlert = .importSuccess
         } else {
-            configAlert = .error("File is not a valid Glide config.")
+            configAlert = .error(String(localized: "File is not a valid Glide config."))
         }
     }
 
@@ -355,15 +355,15 @@ final class PreferencesStore: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = actions.count == 1
-            ? "This config runs 1 command"
-            : "This config runs \(actions.count) commands"
-        alert.informativeText = """
+            ? String(localized: "This config runs 1 command")
+            : String(format: String(localized: "This config runs %lld commands"), actions.count)
+        alert.informativeText = String(format: String(localized: """
         Importing it will let the following run on your Mac whenever the matching gesture is performed. Only continue if you trust where this file came from.
 
-        \(detail)
-        """
-        alert.addButton(withTitle: "Import Anyway")
-        alert.addButton(withTitle: "Cancel")
+        %@
+        """), detail)
+        alert.addButton(withTitle: String(localized: "Import Anyway"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         // Cancel is the safe default, so make Escape and Return both land there.
         alert.buttons.last?.keyEquivalent = "\r"
         alert.buttons.first?.keyEquivalent = ""
@@ -372,7 +372,7 @@ final class PreferencesStore: ObservableObject {
 
     func chooseApp(for ruleID: UUID) {
         let panel = NSOpenPanel()
-        panel.title = "Choose Application"
+        panel.title = String(localized: "Choose Application")
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.canChooseDirectories = false

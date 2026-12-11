@@ -815,7 +815,7 @@ private struct AppSwitcherOverlayView: View {
                     Text("•")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("\(app.windows.count) \(app.windows.count == 1 ? "window" : "windows")")
+                    Text(verbatim: "\(app.windows.count) \(app.windows.count == 1 ? L("window") : L("windows"))")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
@@ -856,7 +856,7 @@ private struct AppSwitcherOverlayView: View {
             .font(.title3.weight(.semibold))
             .foregroundStyle(.secondary)
             .frame(width: 42)
-            .accessibilityLabel("\(count) more applications")
+            .accessibilityLabel(Text(String(format: String(localized: "%lld more applications"), count)))
         }
     }
 
