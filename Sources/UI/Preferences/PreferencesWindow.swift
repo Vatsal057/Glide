@@ -25,9 +25,12 @@ enum PrefsTab: String, CaseIterable, Identifiable {
     }
 
     /// Sidebar grouping: what Glide does, how the trackpad feels, Glide itself.
+    /// `.surfaceFeel` is deliberately absent: the feature is fully built and
+    /// defaults to off, but its tab stays hidden until it ships — adding it
+    /// back to the Trackpad group is the whole release switch.
     static let groups: [(title: String?, tabs: [PrefsTab])] = [
         ("Actions",  [.gestures, .appSwitcher]),
-        ("Trackpad", [.edgeControls, .trackPoint, .surfaceFeel, .tuning]),
+        ("Trackpad", [.edgeControls, .trackPoint, .tuning]),
         (nil,        [.general]),
     ]
 }
