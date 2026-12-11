@@ -35,6 +35,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
 
+        if CommandLine.arguments.contains("--test-haptic-reacquire") {
+            runHapticReacquireVerification()
+            exit(0)
+        }
+
         if CommandLine.arguments.contains("--test-click-pressure") {
             runClickPressureVerification(forceFailure: false)
             exit(0)
@@ -809,6 +814,55 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         print("[TEST-EDGE] Split Edge half-half touch detection passed.")
 
         print("[TEST-EDGE] ✅ Trackpad Edge Controls verification PASSED.")
+    }
+
+    /// Verifies the sleep/wake haptic recovery (issue #8): a wake closes the
+    /// stale actuator handle and the retry chain re-opens it, so playback
+    /// keeps driving the Taptic Engine instead of degrading to the weak
+    /// NSHapticFeedbackManager fallback. The real trigger is sleep/wake
+    /// re-enumerating the pad; this exercises the same recovery path.
+    /// Run with: Glide --test-haptic-reacquire — you should feel two
+    /// identical strong knocks, one before and one after the simulated wake.
+    @MainActor
+    private func runHapticReacquireVerification() {
+        print("[TEST-HAPTIC-REACQUIRE] Running wake re-acquisition verification…")
+        let engine = HapticEngine.shared
+
+        let savedHaptics = Settings.shared.hapticFeedbackEnabled
+        defer { Settings.shared.hapticFeedbackEnabled = savedHaptics }
+        Settings.shared.hapticFeedbackEnabled = true   // play() gates on the master toggle
+
+        guard engine.waveformsAvailable else {
+            print("[TEST-HAPTIC-REACQUIRE] ❌ FAILED: no actuator open at launch — a built-in Force Touch trackpad is required")
+            exit(1)
+        }
+        print("[TEST-HAPTIC-REACQUIRE] Baseline: actuator open, waveforms available")
+
+        // Knock 1 — before the simulated wake: strong, straight off the actuator.
+        engine.play(.knock)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+
+        // Simulated wake: the stale handle must close right away, and the
+        // retry chain must re-open it (attempts at 0s, 0.75s, 1.5s, 3s, 5s).
+        engine.reacquireAfterWake()
+        guard !engine.waveformsAvailable else {
+            print("[TEST-HAPTIC-REACQUIRE] ❌ FAILED: actuator still open right after wake — the stale handle was not closed")
+            exit(1)
+        }
+        print("[TEST-HAPTIC-REACQUIRE] Wake: stale handle closed, retry chain scheduled")
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 2.0))
+        guard engine.waveformsAvailable else {
+            print("[TEST-HAPTIC-REACQUIRE] ❌ FAILED: actuator was not re-acquired after the wake")
+            exit(1)
+        }
+        print("[TEST-HAPTIC-REACQUIRE] Wake: actuator re-acquired")
+
+        // Knock 2 — after the wake: must feel identical to knock 1.
+        engine.play(.knock)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+
+        print("[TEST-HAPTIC-REACQUIRE] ✅ PASSED — if the second knock felt weak or silent, the recovery did not take.")
     }
 
     @MainActor
@@ -1695,6 +1749,13 @@ final class EngineBridge: ObservableObject {
 
     @MainActor
     private func handleWake() {
+        // The trackpad is re-enumerated across sleep, so the haptic actuator
+        // handle opened at launch can outlive the hardware it stood for and
+        // haptics degrade to the weak system fallback. Re-acquire it whether
+        // or not the engine is running: the handle goes stale the same way,
+        // and re-enabling later would otherwise start on a dead one.
+        HapticEngine.shared.reacquireAfterWake()
+
         // The engine is only suspended when sleep suspended it; a wake with no sleep
         // recorded still has to rebuild, because the device may have died anyway.
         let shouldRun = suspendedForSleep ? enabledBeforeSleep : isEnabled

@@ -393,20 +393,30 @@ final class HapticEngine {
 
     private typealias CreateFn  = @convention(c) (UInt64) -> Unmanaged<CFTypeRef>?
     private typealias OpenFn    = @convention(c) (CFTypeRef) -> Int32
+    private typealias CloseFn   = @convention(c) (CFTypeRef) -> Int32
     private typealias ActuateFn = @convention(c) (CFTypeRef, Int32, UInt32, Float, Float) -> Int32
     private typealias WaveFromDictFn = @convention(c) (CFDictionary, UnsafeRawPointer?) -> Unmanaged<CFTypeRef>?
     private typealias WaveActuateFn = @convention(c) (CFTypeRef, CFTypeRef, UInt32, Float, Float) -> Int32
 
     private var fnCreate:  CreateFn?
     private var fnOpen:    OpenFn?
+    private var fnClose:   CloseFn?
     private var fnActuate: ActuateFn?
     private var fnWaveFromDict: WaveFromDictFn?
     private var fnWaveActuate:  WaveActuateFn?
     private var actuator:  CFTypeRef?
 
+    /// The live actuator handle, read under `pulseLock`: a wake re-acquire
+    /// swaps it (see `reacquireAfterWake`), and an unsynchronized read could
+    /// retain a handle that is being closed and released at the same time.
+    private var currentActuator: CFTypeRef? {
+        pulseLock.lock(); defer { pulseLock.unlock() }
+        return actuator
+    }
+
     /// Custom actuations available — waveform patterns play for real, not their pulse fallback.
     var waveformsAvailable: Bool {
-        !forcePulseFallback && actuator != nil && fnWaveFromDict != nil && fnWaveActuate != nil
+        !forcePulseFallback && currentActuator != nil && fnWaveFromDict != nil && fnWaveActuate != nil
     }
 
     /// Test hook: play every pattern as its synchronous pulse fallback, so click
@@ -436,6 +446,7 @@ final class HapticEngine {
         func sym<T>(_ name: String) -> T? { dlsym(h, name).map { unsafeBitCast($0, to: T.self) } }
         fnCreate  = sym("MTActuatorCreateFromDeviceID")
         fnOpen    = sym("MTActuatorOpen")
+        fnClose   = sym("MTActuatorClose")
         fnActuate = sym("MTActuatorActuate")
         fnWaveFromDict = sym("MTActuationCreateFromDictionary")
         fnWaveActuate  = sym("MTActuationActuate")
@@ -443,12 +454,17 @@ final class HapticEngine {
     }
 
     /// Enumerate multitouch devices and open the first one that actuates.
-    private func openActuator() {
-        guard let create = fnCreate, let open = fnOpen else { return }
+    /// Re-callable: across a sleep/wake cycle the trackpad is re-enumerated,
+    /// so a wake re-acquire closes the old handle first and opens fresh.
+    /// - Returns: whether an actuator is open afterwards.
+    @discardableResult
+    private func openActuator() -> Bool {
+        guard let create = fnCreate, let open = fnOpen else { return false }
+        closeActuator()
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault,
                                            IOServiceMatching("AppleMultitouchDevice"),
-                                           &iterator) == KERN_SUCCESS else { return }
+                                           &iterator) == KERN_SUCCESS else { return false }
         defer { IOObjectRelease(iterator) }
 
         while case let service = IOIteratorNext(iterator), service != 0 {
@@ -458,12 +474,83 @@ final class HapticEngine {
                   let deviceID = (ref as? UInt64) ?? (ref as? NSNumber)?.uint64Value else { continue }
             guard let candidate = create(deviceID)?.takeRetainedValue() else { continue }
             if open(candidate) == KERN_SUCCESS {
+                pulseLock.lock()
                 actuator = candidate
+                pulseLock.unlock()
                 AppLogger.debug("[Haptic] Actuator open — device 0x\(String(deviceID, radix: 16))")
-                return
+                return true
             }
         }
         AppLogger.debug("[Haptic] No actuator — using NSHapticFeedbackManager fallback")
+        return false
+    }
+
+    /// Closes and releases the current handle. Caller must hold `pulseLock`:
+    /// playback threads read the handle under the same lock, so a close can
+    /// never land between their read and their actuate call.
+    private func closeActuatorLocked() {
+        guard let actuator else { return }
+        _ = fnClose?(actuator)
+        self.actuator = nil
+    }
+
+    private func closeActuator() {
+        pulseLock.lock()
+        closeActuatorLocked()
+        pulseLock.unlock()
+    }
+
+    // MARK: Wake recovery
+
+    /// Retry schedule for re-acquiring the actuator after a wake: the wake
+    /// notification arrives before the trackpad has necessarily come back
+    /// (same reasoning as EngineBridge.verifyDeviceAfterWake), so the re-open
+    /// is retried over the next seconds and stops at the first success.
+    private static let reacquireDelays: [Double] = [0, 0.75, 1.5, 3.0, 5.0]
+
+    /// Bumped by every wake; a retry chain whose token is no longer current
+    /// has been superseded and stops. Main thread only.
+    private var reacquireToken = 0
+
+    /// Re-acquires the actuator after a sleep/wake cycle.
+    ///
+    /// The trackpad is re-enumerated across sleep, so the handle opened at
+    /// launch can outlive the hardware it stood for: actuation on it fails
+    /// and playback quietly degrades to the weak NSHapticFeedbackManager
+    /// fallback until the app is relaunched. Recovery means replacing the
+    /// handle — the same reason MultitouchBridge.restart() exists. The stale
+    /// handle is closed right away (playback then falls back deterministically
+    /// instead of riding a dead handle), and the re-open is retried because
+    /// the pad may not have come back yet at wake time. Safe to call more
+    /// than once per wake.
+    func reacquireAfterWake() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.reacquireAfterWake() }
+            return
+        }
+        guard fnCreate != nil, fnOpen != nil else { return }   // framework never loaded
+        cancelPending()          // waveforms riding the stale handle must stop
+        closeActuator()
+        reacquireToken += 1
+        scheduleReacquire(attempt: 0, token: reacquireToken)
+    }
+
+    private func scheduleReacquire(attempt: Int, token: Int) {
+        guard attempt < Self.reacquireDelays.count else {
+            AppLogger.debug("[Haptic] Wake re-acquire gave up — staying on NSHapticFeedbackManager fallback")
+            return
+        }
+        let delay = Self.reacquireDelays[attempt]
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            guard token == self.reacquireToken else { return }   // superseded by a newer wake
+            guard self.currentActuator == nil else { return }    // already back
+            if self.openActuator() {
+                AppLogger.debug("[Haptic] Actuator re-acquired after wake (attempt \(attempt + 1))")
+            } else {
+                self.scheduleReacquire(attempt: attempt + 1, token: token)
+            }
+        }
     }
 
     // MARK: Playback
@@ -610,14 +697,18 @@ final class HapticEngine {
     /// blocking actuate call paces the chain, `gapAfterMS` adds silence.
     // ponytail: rebuilds each CFDictionary per play; cache per (pattern, gain) if it ever shows in a profile.
     private func playSegments(_ segments: [WaveSegment], gain: Double, generation g: Int) {
-        guard let actuator, let fromDict = fnWaveFromDict, let actuate = fnWaveActuate else { return }
+        guard currentActuator != nil, let fromDict = fnWaveFromDict, let actuate = fnWaveActuate else { return }
         for seg in segments {
             guard isCurrent(g) else { return }
             guard let wave = fromDict(seg.dictionary(gain: gain), nil)?.takeRetainedValue() else { continue }
             // Held across the blocking call: an MT-thread surface pulse may wait up to ~10 ms.
+            // The actuator is re-read under the lock, so a wake re-acquire
+            // swapping the handle mid-play can never actuate on the closed one.
             pulseLock.lock()
             pulseCount += 1
-            _ = actuate(wave, actuator, 0, 1, 1)
+            if let actuator {
+                _ = actuate(wave, actuator, 0, 1, 1)
+            }
             pulseLock.unlock()
             if seg.gapAfterMS > 0 { usleep(useconds_t(seg.gapAfterMS * 1000)) }
         }
