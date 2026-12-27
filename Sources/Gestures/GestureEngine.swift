@@ -95,6 +95,7 @@ final class GestureEngine {
         EdgeControlsController.shared.applySettings()
         SurfaceFeelEngine.settingsDidChange()
         inputManager.setupTaps()
+        Settings.shared.updateHardwareClickSuppression()
         MultitouchBridge.shared.start(callback: glideMTCallback)
         inputManager.installMonitors()
         AppSwitcherState.shared.startMRUTracking()
@@ -178,13 +179,14 @@ final class GestureEngine {
             guard let start = touchSessionStart else { return false }
             return now - start.time < tapMaxDuration && touchSessionMovement < tapMaxMovement
         }()
-        // Tap stays active whenever 3+ fingers are down EXCEPT during the native
+        // Tap stays active for configured finger counts EXCEPT during the native
         // zoom drag, where every event must reach the system. In the initial
         // tap-detection window we keep the tap on but pass gesture-class events
         // (tapWindowActive) so the zoom double-tap is still recognized — while
         // scroll stays suppressed, so a swipe can't scrub video at gesture onset.
         inputManager.tapWindowActive = couldBeTap
-        inputManager.setSuppressionActive(frame.count >= 3 && !isSystemZoomSession)
+        inputManager.setSuppressionActive(frame.count >= 3 && !isSystemZoomSession
+            && GestureRuleResolver.hasCustomGesture(fingers: Int(frame.count)))
         currentFingerCount = Int(frame.count)
 
         // Tap & Hold: (re)arm whenever the resting finger count changes, cancel on lift.

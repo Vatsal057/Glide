@@ -82,6 +82,8 @@ bool GLDTSetSystemGestureProperty(const char *key, int value);
 /// Controls hardware force response (pressure threshold) and Taptic system actuations.
 /// Disabling silences the native physical click sound/vibration so Glide can deliver
 /// clean synthesized haptics without hardware double-crunch.
+void GLDTSetHardwareClickFingerMask(uint64_t mask);
+bool GLDTIsHardwareClickConfigured(int32_t count);
 bool GLDTSetSystemResponseEnabled(bool enabled);
 bool GLDTGetSystemResponseEnabled(void);
 void GLDTSimulateTouchStatesForTest(const int32_t *states, int32_t count, int32_t buttonState);

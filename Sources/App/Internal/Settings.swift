@@ -1031,7 +1031,21 @@ final class Settings {
 
     var rules: [GestureRule] {
         get { _rules }
-        set { _rules = Self.normalizeRules(newValue, appSwitcher: _appSwitcher); GlideConfigStore.shared.scheduleSave() }
+        set {
+            _rules = Self.normalizeRules(newValue, appSwitcher: _appSwitcher)
+            updateHardwareClickSuppression()
+            GlideConfigStore.shared.scheduleSave()
+        }
+    }
+
+    func updateHardwareClickSuppression() {
+        let mask = _rules.reduce(UInt64(0)) { mask, rule in
+            guard rule.isActive, !rule.isKeyboardBinding,
+                  (3...32).contains(rule.fingers),
+                  rule.direction == .click || rule.direction == .forceClick else { return mask }
+            return mask | (UInt64(1) << rule.fingers)
+        }
+        GLDTSetHardwareClickFingerMask(mask)
     }
 
     var appSwitcher: AppSwitcherSettings {
@@ -1164,6 +1178,7 @@ final class Settings {
         _trackPoint      = TrackPointSettings.normalized(config.toTrackPoint())
         _edgeControls    = EdgeControlsSettings.normalized(config.toEdgeControls())
         _rules           = Self.normalizeRules(loadedRules, appSwitcher: _appSwitcher)
+        updateHardwareClickSuppression()
         let normalizedTuning = Self.normalizedTuning(config.toTuning())
         tuningLock.lock(); _tuning = normalizedTuning; tuningLock.unlock()
         _windowTargeting = WindowTargetingMode(rawValue: config.preferences.windowTargeting) ?? .focusedThenCursor

@@ -3,6 +3,10 @@ import ApplicationServices
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--test-native-gestures") {
+            runNativeGestureVerification()
+            exit(0)
+        }
         if CommandLine.arguments.contains("--test-gestures") {
             runGestureVerification(forceFailure: false)
             exit(0)
@@ -16,6 +20,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 .first { $0.hasPrefix("--diag-seconds=") }
                 .flatMap { Double($0.dropFirst("--diag-seconds=".count)) } ?? 30
             EdgeDiagnostics.run(seconds: seconds)
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--test-edge-controls-logic") {
+            runEdgeControlsVerification(forceFailure: false, verifyCursor: false)
             exit(0)
         }
         if CommandLine.arguments.contains("--test-edge-controls") {
@@ -96,6 +104,48 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
+    private func runNativeGestureVerification() {
+        let settings = Settings.shared
+        let savedRules = settings.rules
+        let savedSwitcher = settings.appSwitcher
+        defer {
+            settings.rules = savedRules
+            settings.appSwitcher = savedSwitcher
+        }
+        settings.rules = []
+        var switcher = savedSwitcher
+        switcher.enabled = false
+        settings.appSwitcher = switcher
+        let engine = GestureEngine.shared
+        for count in [1, 2, 3, 4, 5] {
+            engine.onTouches(TouchFrameData(count: Int32(count), cx: 0.5, cy: 0.5,
+                                            spread: 0.1, coherence: 1))
+            assert(!engine.inputManager.gestureSuppressionActive)
+        }
+        var rule = GestureRule(name: "Test 4-finger swipe", fingers: 4,
+                               direction: .swipeRight, action: .missionControl, isEnabled: false)
+        settings.rules = [rule]
+        assert(!GestureRuleResolver.hasCustomGesture(fingers: 4))
+        rule.isEnabled = true
+        settings.rules = [rule]
+        assert(!GestureRuleResolver.hasCustomGesture(fingers: 3))
+        assert(GestureRuleResolver.hasCustomGesture(fingers: 4))
+        assert(!GestureRuleResolver.hasCustomGesture(fingers: 5))
+        engine.onTouches(TouchFrameData(count: 4, cx: 0.5, cy: 0.5,
+                                        spread: 0.1, coherence: 1))
+        assert(engine.inputManager.gestureSuppressionActive)
+        settings.rules = []
+        engine.onTouches(TouchFrameData(count: 4, cx: 0.5, cy: 0.5,
+                                        spread: 0.1, coherence: 1))
+        assert(!engine.inputManager.gestureSuppressionActive)
+        switcher.enabled = true
+        settings.appSwitcher = switcher
+        assert(GestureRuleResolver.hasCustomGesture(fingers: switcher.fingers))
+        assert(!GestureRuleResolver.hasCustomGesture(fingers: switcher.fingers == 3 ? 4 : 3))
+        print("[TEST-NATIVE] Native finger counts, activation, deactivation, App Switcher passed.")
+    }
+
+    @MainActor
     private func runGestureVerification(forceFailure: Bool) {
         print("[TEST] Running GestureAnimationView verification suite...")
 
@@ -162,7 +212,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func runEdgeControlsVerification(forceFailure: Bool) {
+    private func runEdgeControlsVerification(forceFailure: Bool, verifyCursor: Bool = true) {
         print("[TEST-EDGE] Running Trackpad Edge Controls verification suite...")
 
         if forceFailure {
@@ -452,7 +502,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 2e. Committing must undo the pointer drift the pre-commit travel caused.
         // Suppression only stops drift from the commit onward; the events that moved
         // the cursor while the gesture was being recognised are already delivered.
-        if let originalCursor = CGEvent(source: nil)?.location {
+        if verifyCursor, let originalCursor = CGEvent(source: nil)?.location {
             CursorDriver.shared.warp(to: originalCursor)
             usleep(60_000)
             let landed = CGEvent(source: nil)?.location ?? originalCursor
@@ -489,7 +539,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // 2f. Pre-commit cursor lock & bidirectional scrubbing
-        if let originalCursor = CGEvent(source: nil)?.location {
+        if verifyCursor, let originalCursor = CGEvent(source: nil)?.location {
             CursorDriver.shared.warp(to: originalCursor)
             usleep(60_000)
             let baseLoc = CGEvent(source: nil)?.location ?? originalCursor
@@ -529,6 +579,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             CursorDriver.shared.warp(to: originalCursor)
             print("[TEST-EDGE] Pre-commit cursor lock and bidirectional scrubbing passed.")
         }
+
+        if !verifyCursor { print("[TEST-EDGE] Skipped two system cursor-motion checks.") }
 
         // 3. Verify App Switcher customization on different edges
         engine.config.topAction = .appSwitcher
@@ -896,7 +948,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         engine.start()
         defer { engine.stop() }
 
-        // 1. Hardware silence during early touch-down (states [3, 3, 2]) vs 2-finger control ([3, 3])
+        // Native contacts must leave hardware response enabled without a custom click.
+        _ = GLDTSetSystemResponseEnabled(true)
+        GLDTSetHardwareClickFingerMask(0)
+        for fingers in [1, 2, 3, 4, 5] {
+            let states = Array(repeating: Int32(3), count: fingers)
+            states.withUnsafeBufferPointer { buf in
+                GLDTSimulateTouchStatesForTest(buf.baseAddress, Int32(buf.count), 0)
+            }
+            assert(GLDTGetSystemResponseEnabled(), "Native \(fingers)-finger contact silenced hardware")
+        }
+        print("[TEST-CLICK] Native 1–5 finger hardware response passed.")
+
+        // 1. Hardware silence during early touch-down for a configured 3-finger click.
+        GLDTSetHardwareClickFingerMask(UInt64(1) << 3)
+        defer { Settings.shared.updateHardwareClickSuppression() }
         _ = GLDTSetSystemResponseEnabled(true)
         let twoFingerStates: [Int32] = [3, 3]
         twoFingerStates.withUnsafeBufferPointer { buf in
