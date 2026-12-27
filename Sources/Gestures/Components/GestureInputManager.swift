@@ -40,6 +40,7 @@ final class GestureInputManager {
 
     var lockedCursorPosition: CGPoint?
 
+    private(set) var gestureSuppressionActive = false
     private var momentumBlockUntil: TimeInterval = 0
     private var momentumTimer: Timer?
 
@@ -49,13 +50,11 @@ final class GestureInputManager {
 
     func blockMomentumScroll(for duration: TimeInterval = 0.35) {
         momentumBlockUntil = ProcessInfo.processInfo.systemUptime + duration
-        setSuppressionActive(true)
+        setSuppressionActive(gestureSuppressionActive)
         momentumTimer?.invalidate()
         momentumTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
             guard let self = self else { return }
-            if TouchTracker.glideActiveTouches < 3 {
-                self.setSuppressionActive(false)
-            }
+            self.setSuppressionActive(self.gestureSuppressionActive)
         }
     }
 
@@ -63,9 +62,7 @@ final class GestureInputManager {
         momentumBlockUntil = 0
         momentumTimer?.invalidate()
         momentumTimer = nil
-        if TouchTracker.glideActiveTouches < 3 {
-            setSuppressionActive(false)
-        }
+        setSuppressionActive(gestureSuppressionActive)
     }
 
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -162,8 +159,11 @@ final class GestureInputManager {
                 if GestureInputManager.isSecureInputActive {
                     return Unmanaged.passUnretained(cgEvent)
                 }
+                let im = GestureEngine.shared.inputManager!
+                let interceptGesture = im.gestureSuppressionActive
+                    && GestureRuleResolver.hasCustomGesture(fingers: Int(TouchTracker.glideActiveTouches))
                 if type == .leftMouseDown {
-                    if TouchTracker.glideActiveTouches >= 3 {
+                    if interceptGesture && GestureRuleResolver.hasClickRule(fingers: Int(TouchTracker.glideActiveTouches)) {
                         TouchTracker.glideClickFingerCount = TouchTracker.glideActiveTouches
                         if GestureEngine.shared.inputManager.handleClickDown() {
                             return nil
@@ -172,7 +172,7 @@ final class GestureInputManager {
                     return Unmanaged.passUnretained(cgEvent)
                 }
                 if type == .leftMouseUp {
-                    if TouchTracker.glideActiveTouches >= 3 {
+                    if interceptGesture && GestureRuleResolver.hasClickRule(fingers: Int(TouchTracker.glideActiveTouches)) {
                         let count = TouchTracker.getThreeFingerCount()
                         let peak = TouchTracker.getSessionPeakActiveTouches()
                         if TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) {
@@ -184,7 +184,7 @@ final class GestureInputManager {
                 }
                 let isScroll = type.rawValue == CGEventType.scrollWheel.rawValue
                 if isScroll {
-                    if TouchTracker.glideActiveTouches >= 3 {
+                    if interceptGesture {
                         return nil
                     }
                     if let im = GestureEngine.shared.inputManager, im.isMomentumScrollBlocked {
@@ -198,8 +198,7 @@ final class GestureInputManager {
                         }
                     }
                 }
-                if TouchTracker.glideActiveTouches >= 3 {
-                    let im = GestureEngine.shared.inputManager!
+                if interceptGesture {
                     // Deep-press events are gesture-class, so this tap swallows them
                     // while 3+ fingers are down — exactly when a force click can happen.
                     // The NSEvent pressure monitor would never see them; detect here first.
@@ -227,6 +226,7 @@ final class GestureInputManager {
     }
 
     func setSuppressionActive(_ active: Bool) {
+        gestureSuppressionActive = active
         let shouldBeActive = active || isMomentumScrollBlocked
         guard shouldBeActive != suppressionEnabled, let tap = suppressionTap else { return }
         suppressionEnabled = shouldBeActive
@@ -244,6 +244,7 @@ final class GestureInputManager {
         suppressionTap    = nil
         suppressionSource = nil
         suppressionEnabled = false
+        gestureSuppressionActive = false
     }
 
     // MARK: - TrackPoint suppression
@@ -447,7 +448,8 @@ final class GestureInputManager {
         engine.cancelHoldTimer()
         let count = TouchTracker.getThreeFingerCount()
         let peak = TouchTracker.getSessionPeakActiveTouches()
-        guard TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) else { return false }
+        guard GestureRuleResolver.hasClickRule(fingers: count),
+              TouchTracker.clickGestureMatchesFingerState(count: count, peak: peak) else { return false }
         let threshold = Settings.shared.tuning.clickThreshold(fingers: count)
         let now = ProcessInfo.processInfo.systemUptime
         pressureLock.lock()

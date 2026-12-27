@@ -77,6 +77,18 @@ final class GestureRuleResolver {
         }
     }
 
+    static func hasCustomGesture(fingers: Int) -> Bool {
+        (Settings.shared.appSwitcher.enabled && Settings.shared.appSwitcher.fingers == fingers)
+            || Settings.shared.rules.contains {
+                $0.isActive && !$0.isKeyboardBinding && $0.fingers == fingers
+            }
+    }
+
+    static func hasClickRule(fingers: Int) -> Bool {
+        guard (3...32).contains(fingers) else { return false }
+        return GLDTIsHardwareClickConfigured(Int32(fingers))
+    }
+
     static func hasAnySwipeRule(fingers: Int) -> Bool {
         if Settings.shared.appSwitcher.enabled, fingers == Settings.shared.appSwitcher.fingers {
             return true

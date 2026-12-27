@@ -98,6 +98,21 @@ static MTDeviceGetMTActuatorFunction get_actuator_fn = NULL;
 static MTActuatorGetSystemActuationsEnabledFunction get_actuations_enabled_fn = NULL;
 static MTActuatorSetSystemActuationsEnabledFunction set_actuations_enabled_fn = NULL;
 static bool desired_system_response_enabled = true;
+static uint64_t hardware_click_finger_mask = 0;
+
+void GLDTSetHardwareClickFingerMask(uint64_t mask) {
+    pthread_mutex_lock(&state_lock);
+    hardware_click_finger_mask = mask;
+    pthread_mutex_unlock(&state_lock);
+}
+
+bool GLDTIsHardwareClickConfigured(int32_t count) {
+    if (count < 3 || count > 32) return false;
+    pthread_mutex_lock(&state_lock);
+    bool configured = (hardware_click_finger_mask & (UINT64_C(1) << count)) != 0;
+    pthread_mutex_unlock(&state_lock);
+    return configured;
+}
 
 static volatile bool hardware_silenced_for_gesture = false;
 static volatile int32_t current_active_contacts = 0;
@@ -131,9 +146,10 @@ static void internal_button_state_callback(MTDeviceRef cb_device, int32_t button
     last_button_state = buttonState;
     GLDTButtonStateCallback cb = client_button_callback;
     void *ctx = client_button_context;
+    bool custom_click = (hardware_click_finger_mask & (UINT64_C(1) << current_active_contacts)) != 0;
     pthread_mutex_unlock(&state_lock);
 
-    if (buttonState == 0 && current_active_contacts < 3) {
+    if (buttonState == 0 && !custom_click) {
         if (hardware_silenced_for_gesture && desired_system_response_enabled) {
             hardware_silenced_for_gesture = false;
             apply_hardware_system_response(true);
@@ -258,12 +274,12 @@ static int contact_frame_callback(
     }
 
     current_active_contacts = touch_contact_count;
-    if (touch_contact_count >= 3) {
+    if (GLDTIsHardwareClickConfigured(touch_contact_count)) {
         if (!hardware_silenced_for_gesture) {
             hardware_silenced_for_gesture = true;
             apply_hardware_system_response(false);
         }
-    } else if (touch_contact_count < 3 && last_button_state == 0) {
+    } else if (last_button_state == 0) {
         if (hardware_silenced_for_gesture && desired_system_response_enabled) {
             hardware_silenced_for_gesture = false;
             apply_hardware_system_response(true);
