@@ -43,23 +43,29 @@ enum LiquidGlass {
     /// True when `NSGlassEffectView` exists, i.e. the switcher can drop its
     /// hand-rolled material and let the WindowServer draw the surface.
     static let isAvailable: Bool = {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) { return true }
+        #endif
         return false
     }()
 
     static let supportsCommandTabVariant: Bool = {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             return class_getInstanceMethod(object_getClass(NSGlassEffectView()), setVariantSelector) != nil
         }
+        #endif
         return false
     }()
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     static func applyCommandTabVariant(to view: NSGlassEffectView) {
         guard let method = class_getInstanceMethod(object_getClass(view), setVariantSelector) else { return }
         let setVariant = unsafeBitCast(method_getImplementation(method), to: SetVariant.self)
         setVariant(view, setVariantSelector, commandTabVariant)
     }
+    #endif
 }
 
 /// One glass surface: where it goes, in AppKit panel coordinates, and how round
@@ -85,6 +91,8 @@ final class LiquidGlassBackdropView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        slabHost = self
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let container = NSGlassEffectContainerView(frame: bounds)
             let host = NSView(frame: bounds)
@@ -93,9 +101,8 @@ final class LiquidGlassBackdropView: NSView {
             addSubview(container)
             glassContainer = container
             slabHost = host
-        } else {
-            slabHost = self
         }
+        #endif
     }
 
     @available(*, unavailable)
@@ -148,6 +155,7 @@ final class LiquidGlassBackdropView: NSView {
                 let view = slabViews[slab.id] ?? makeSlabView(id: slab.id)
                 if view.isHidden { view.isHidden = false }
                 if view.frame != slab.frame { view.frame = slab.frame }
+                #if compiler(>=6.2)
                 if #available(macOS 26.0, *), let glass = view as? NSGlassEffectView {
                     // Assigning the radius makes the WindowServer rebuild the glass,
                     // and the shelf reports one every layout pass while it animates.
@@ -156,6 +164,7 @@ final class LiquidGlassBackdropView: NSView {
                         glass.cornerRadius = slab.cornerRadius
                     }
                 }
+                #endif
             }
         }
     }
@@ -173,6 +182,7 @@ final class LiquidGlassBackdropView: NSView {
 
     private func makeSlabView(id: Int) -> NSView {
         let view: NSView
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             if LiquidGlass.supportsCommandTabVariant {
@@ -191,6 +201,9 @@ final class LiquidGlassBackdropView: NSView {
         } else {
             view = NSView()
         }
+        #else
+        view = NSView()
+        #endif
         slabHost.addSubview(view)
         slabViews[id] = view
         return view

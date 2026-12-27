@@ -536,91 +536,93 @@ struct AngleToleranceCompass: View {
 
     var body: some View {
         GeometryReader { geo in
-            let size   = min(geo.size.width, geo.size.height)
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let radius = size * 0.40
-            let rad    = angleDegrees * .pi / 180
-            let halfDead = (.pi / 2 - 2 * rad) / 2   // dead zone half-arc per diagonal
+            compass(in: geo.size)
+        }
+    }
 
-            ZStack {
-                // Outer circle background
-                Circle()
-                    .fill(Color.primary.opacity(0.05))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
-                    .frame(width: size * 0.84, height: size * 0.84)
+    private func compass(in bounds: CGSize) -> some View {
+        let size = min(bounds.width, bounds.height)
+        let center = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+        let radius = Double(size) * 0.40
+        let rad = angleDegrees * Double.pi / 180
+        let halfDead = (Double.pi / 2 - 2 * rad) / 2
 
-                // Direction cones
-                ForEach(Array(directions.enumerated()), id: \.offset) { _, dir in
-                    coneSlice(center: center, radius: radius,
-                               midAngle: dir.angle, halfArc: rad,
-                               color: dir.color.opacity(0.28))
-                }
+        return ZStack {
+            Circle()
+                .fill(Color.primary.opacity(0.05))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                .frame(width: size * 0.84, height: size * 0.84)
 
-                // Dead zone diagonals
-                if halfDead > 0.01 {
-                    let diagonals: [Double] = [45, 135, -45, -135].map { $0 * .pi / 180 }
-                    ForEach(diagonals, id: \.self) { mid in
-                        coneSlice(center: center, radius: radius,
-                                   midAngle: mid, halfArc: halfDead,
-                                   color: Color.secondary.opacity(0.10))
-                    }
-                }
-
-                // Crosshair
-                Path { p in
-                    p.move(to: CGPoint(x: center.x - radius, y: center.y))
-                    p.addLine(to: CGPoint(x: center.x + radius, y: center.y))
-                    p.move(to: CGPoint(x: center.x, y: center.y - radius))
-                    p.addLine(to: CGPoint(x: center.x, y: center.y + radius))
-                }
-                .stroke(Color.secondary.opacity(0.35), lineWidth: 0.5)
-
-                // Cone boundary arc lines
-                ForEach(Array(directions.enumerated()), id: \.offset) { _, dir in
-                    Path { p in
-                        let a1 = dir.angle - rad
-                        let a2 = dir.angle + rad
-                        let p1 = CGPoint(x: center.x + radius * cos(a1), y: center.y - radius * sin(a1))
-                        let p2 = CGPoint(x: center.x + radius * cos(a2), y: center.y - radius * sin(a2))
-                        p.move(to: center); p.addLine(to: p1)
-                        p.move(to: center); p.addLine(to: p2)
-                    }
-                    .stroke(Color.secondary.opacity(0.25), lineWidth: 0.5)
-                }
-
-                // Direction labels
-                ForEach(Array(directions.enumerated()), id: \.offset) { _, dir in
-                    let labelR = radius + 16.0
-                    Text(dir.label)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .position(
-                            x: center.x + labelR * cos(dir.angle),
-                            y: center.y - labelR * sin(dir.angle)
-                        )
-                }
-
-                // "Dead Zone" text in top-right diagonal if there's room
-                if halfDead > 0.06 {
-                    let dzAngle = 45.0 * .pi / 180
-                    let dzR = radius * 0.62
-                    Text("Ignored")
-                        .font(.caption2)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                        .position(
-                            x: center.x + dzR * cos(dzAngle),
-                            y: center.y - dzR * sin(dzAngle)
-                        )
-                }
-
-                // Center dot
-                Circle()
-                    .fill(Color.primary.opacity(0.55))
-                    .frame(width: 5, height: 5)
-                    .position(center)
+            ForEach(directions.indices, id: \.self) { index in
+                let dir = directions[index]
+                coneSlice(center: center, radius: radius, midAngle: dir.angle,
+                          halfArc: rad, color: dir.color.opacity(0.28))
             }
-            .animation(.easeInOut(duration: 0.2), value: angleDegrees)
+
+            if halfDead > 0.01 {
+                let diagonals = [45.0, 135.0, -45.0, -135.0].map { $0 * Double.pi / 180 }
+                ForEach(diagonals, id: \.self) { mid in
+                    coneSlice(center: center, radius: radius, midAngle: mid,
+                              halfArc: halfDead, color: Color.secondary.opacity(0.10))
+                }
+            }
+
+            Path { path in
+                path.move(to: CGPoint(x: center.x - CGFloat(radius), y: center.y))
+                path.addLine(to: CGPoint(x: center.x + CGFloat(radius), y: center.y))
+                path.move(to: CGPoint(x: center.x, y: center.y - CGFloat(radius)))
+                path.addLine(to: CGPoint(x: center.x, y: center.y + CGFloat(radius)))
+            }
+            .stroke(Color.secondary.opacity(0.35), lineWidth: 0.5)
+
+            directionMarkers(center: center, radius: radius, rad: rad)
+
+            if halfDead > 0.06 {
+                let dzAngle = 45.0 * Double.pi / 180
+                let dzR = radius * 0.62
+                Text("Ignored")
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .position(x: center.x + CGFloat(dzR * cos(dzAngle)),
+                              y: center.y - CGFloat(dzR * sin(dzAngle)))
+            }
+
+            Circle()
+                .fill(Color.primary.opacity(0.55))
+                .frame(width: 5, height: 5)
+                .position(center)
+        }
+        .animation(.easeInOut(duration: 0.2), value: angleDegrees)
+    }
+
+    @ViewBuilder
+    private func directionMarkers(center: CGPoint, radius: Double, rad: Double) -> some View {
+        ForEach(directions.indices, id: \.self) { index in
+            let dir = directions[index]
+            Path { path in
+                let a1 = dir.angle - rad
+                let a2 = dir.angle + rad
+                let p1 = CGPoint(x: center.x + CGFloat(radius * cos(a1)),
+                                 y: center.y - CGFloat(radius * sin(a1)))
+                let p2 = CGPoint(x: center.x + CGFloat(radius * cos(a2)),
+                                 y: center.y - CGFloat(radius * sin(a2)))
+                path.move(to: center)
+                path.addLine(to: p1)
+                path.move(to: center)
+                path.addLine(to: p2)
+            }
+            .stroke(Color.secondary.opacity(0.25), lineWidth: 0.5)
+        }
+
+        ForEach(directions.indices, id: \.self) { index in
+            let dir = directions[index]
+            let labelR = radius + 16.0
+            Text(dir.label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .position(x: center.x + CGFloat(labelR * cos(dir.angle)),
+                          y: center.y - CGFloat(labelR * sin(dir.angle)))
         }
     }
 
